@@ -1,19 +1,4 @@
 services:
-  db:
-    image: postgis/postgis:16-3.4
-    platform: linux/amd64 # the PostGIS image is amd64 only; Apple Silicon runs it through emulation
-    environment:
-      POSTGRES_USER: gharstay
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gharstay}
-      POSTGRES_DB: gharstay
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U gharstay -d gharstay"]
-      interval: 3s
-      timeout: 3s
-      retries: 40
-
   redis:
     image: redis:7-alpine
     healthcheck:
@@ -24,7 +9,8 @@ services:
   backend:
     build: ./backend
     environment:
-      DATABASE_URL: postgresql+psycopg://gharstay:${POSTGRES_PASSWORD:-gharstay}@db:5432/gharstay
+      MONGODB_URI: ${MONGODB_URI:-mongodb://localhost:27017}
+      MONGODB_DB: ${MONGODB_DB:-gharstay}
       REDIS_URL: redis://redis:6379/0
       DEMO_MODE: ${DEMO_MODE:-true}
       SECRET_KEY: ${SECRET_KEY:-}
@@ -41,7 +27,6 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
-      db: { condition: service_healthy }
       redis: { condition: service_healthy }
 
   frontend:
@@ -52,5 +37,4 @@ services:
       - backend
 
 volumes:
-  pgdata:
   uploads:

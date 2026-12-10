@@ -1,10 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from pymongo.database import Database
 
 from .. import cache
-from ..database import get_db
-from ..models import Booking, Listing, Review, User
+from ..database import get_db, next_id
+from ..models import now_utc
 from ..schemas import ReviewIn
 from ..security import current_user
 from ..services import refresh_statuses
@@ -13,20 +12,29 @@ router = APIRouter(prefix="/api/reviews", tags=["reviews"])
 
 
 @router.post("", status_code=201)
-def create(body: ReviewIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def create(body: ReviewIn, user: dict = Depends(current_user), db: Database = Depends(get_db)):
     refresh_statuses(db)
-    stayed = db.scalar(select(Booking.id).where(
-        Booking.listing_id == body.listing_id, Booking.guest_id == user.id, Booking.status == "completed").limit(1))
+    stayed = db.bookings.find_one({"listing_id": body.listing_id, "guest_id": user["id"], "status": "completed"})
     if not stayed:
         raise HTTPException(403, "You can review a stay after completing it")
-    listing = db.get(Listing, body.listing_id, with_for_update=True)
-    if db.scalar(select(Review.id).where(Review.listing_id == body.listing_id, Review.guest_id == user.id)):
+    listing = db.listings.find_one({"id": body.listing_id})
+    if not listing:
+        raise HTTPException(404, "Listing not found")
+    if db.reviews.find_one({"listing_id": body.listing_id, "guest_id": user["id"]}):
         raise HTTPException(409, "You have already reviewed this stay")
-    db.add(Review(guest_id=user.id, **body.model_dump()))
-    db.flush()
-    avg, count = db.execute(select(func.avg(Review.rating), func.count()).where(
-        Review.listing_id == body.listing_id)).one()
-    listing.rating, listing.total_reviews = round(float(avg), 2), count
-    db.commit()
+
+    db.reviews.insert_one({
+        "id": next_id("reviews"),
+        "guest_id": user["id"],
+        **body.model_dump(),
+        "created_at": now_utc(),
+    })
+    agg = list(db.reviews.aggregate([
+        {"$match": {"listing_id": body.listing_id}},
+        {"$group": {"_id": None, "avg": {"$avg": "$rating"}, "count": {"$sum": 1}}},
+    ]))
+    avg = round(float(agg[0]["avg"]), 2) if agg else float(body.rating)
+    count = int(agg[0]["count"]) if agg else 1
+    db.listings.update_one({"id": body.listing_id}, {"$set": {"rating": avg, "total_reviews": count}})
     cache.bump_listings()
-    return {"rating": listing.rating, "total_reviews": count}
+    return {"rating": avg, "total_reviews": count}

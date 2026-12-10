@@ -1,59 +1,71 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from pymongo.database import Database
 
 from .. import cache
 from ..database import get_db
-from ..models import Booking, Listing, User
 from ..security import admin_user
-from ..services import listing_out, refresh_statuses, user_out
+from ..services import iso_dt, listing_out, refresh_statuses, user_out
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(admin_user)])
 
-PAID = Booking.status.in_(["confirmed", "completed"])
+PAID_STATUSES = ["confirmed", "completed"]
 
 
 @router.get("/dashboard")
-def dashboard(db: Session = Depends(get_db)):
+def dashboard(db: Database = Depends(get_db)):
     refresh_statuses(db)
-    month = func.to_char(Booking.created_at, "YYYY-MM")
-    monthly = db.execute(select(month, func.sum(Booking.platform_fee), func.sum(Booking.total_price), func.count())
-                         .where(PAID).group_by(month).order_by(month.desc()).limit(12)).all()
-    states = db.execute(select(Listing.state, func.count(Booking.id), func.sum(Booking.total_price))
-                        .join(Booking, Booking.listing_id == Listing.id).where(PAID)
-                        .group_by(Listing.state).order_by(func.sum(Booking.total_price).desc())).all()
+    paid_bookings = list(db.bookings.find({"status": {"$in": PAID_STATUSES}}))
+    listing_ids = {b["listing_id"] for b in paid_bookings}
+    listings_map = {l["id"]: l for l in db.listings.find({"id": {"$in": list(listing_ids)}})} if listing_ids else {}
+
+    monthly_map: dict[str, dict] = {}
+    states_map: dict[str, dict] = {}
+    for b in paid_bookings:
+        m = iso_dt(b.get("created_at"))[:7] or "2026-01"
+        mm = monthly_map.setdefault(m, {"month": m, "revenue": 0, "gross": 0, "bookings": 0})
+        mm["revenue"] += b.get("platform_fee", 0)
+        mm["gross"] += b.get("total_price", 0)
+        mm["bookings"] += 1
+
+        st = listings_map.get(b["listing_id"], {}).get("state", "Unknown")
+        sm = states_map.setdefault(st, {"state": st, "bookings": 0, "gross": 0})
+        sm["bookings"] += 1
+        sm["gross"] += b.get("total_price", 0)
+
+    monthly = sorted(monthly_map.values(), key=lambda x: x["month"])[-12:]
+    states = sorted(states_map.values(), key=lambda x: x["gross"], reverse=True)
+
+    pending_kyc = [user_out(u) for u in db.users.find({"kyc_requested": True, "aadhaar_verified": False})]
+    pending_listings = [listing_out(db, l, exact=True) for l in db.listings.find({"is_approved": False}).sort("id", 1)]
+
     return {
-        "total_bookings": db.scalar(select(func.count()).select_from(Booking).where(PAID)),
-        "gross_value": db.scalar(select(func.coalesce(func.sum(Booking.total_price), 0)).where(PAID)),
-        "revenue": db.scalar(select(func.coalesce(func.sum(Booking.platform_fee), 0)).where(PAID)),
-        "total_users": db.scalar(select(func.count()).select_from(User)),
-        "total_listings": db.scalar(select(func.count()).select_from(Listing)),
-        "monthly": [{"month": m, "revenue": r, "gross": g, "bookings": n} for m, r, g, n in reversed(monthly)],
-        "states": [{"state": s, "bookings": n, "gross": g} for s, n, g in states],
-        "pending_kyc": [user_out(u) for u in db.scalars(select(User).where(
-            User.kyc_requested, ~User.aadhaar_verified))],
-        "pending_listings": [listing_out(l, exact=True) for l in db.scalars(
-            select(Listing).where(~Listing.is_approved).order_by(Listing.id))],
+        "total_bookings": len(paid_bookings),
+        "gross_value": sum(b.get("total_price", 0) for b in paid_bookings),
+        "revenue": sum(b.get("platform_fee", 0) for b in paid_bookings),
+        "total_users": db.users.count_documents({}),
+        "total_listings": db.listings.count_documents({}),
+        "monthly": monthly,
+        "states": states,
+        "pending_kyc": pending_kyc,
+        "pending_listings": pending_listings,
     }
 
 
 @router.post("/kyc/{user_id}/approve")
-def approve_kyc(user_id: int, db: Session = Depends(get_db)):
-    user = db.get(User, user_id)
-    if not user or not user.kyc_requested:
+def approve_kyc(user_id: int, db: Database = Depends(get_db)):
+    user = db.users.find_one({"id": user_id})
+    if not user or not user.get("kyc_requested"):
         raise HTTPException(404, "No pending KYC for this user")
-    user.aadhaar_verified, user.kyc_requested = True, False
-    db.commit()
+    db.users.update_one({"id": user_id}, {"$set": {"aadhaar_verified": True, "kyc_requested": False}})
+    user = db.users.find_one({"id": user_id})
     cache.bump_listings()
     return user_out(user)
 
 
 @router.post("/listings/{listing_id}/approve")
-def approve_listing(listing_id: int, db: Session = Depends(get_db)):
-    listing = db.get(Listing, listing_id)
-    if not listing:
+def approve_listing(listing_id: int, db: Database = Depends(get_db)):
+    res = db.listings.update_one({"id": listing_id}, {"$set": {"is_approved": True}})
+    if res.matched_count == 0:
         raise HTTPException(404, "Listing not found")
-    listing.is_approved = True
-    db.commit()
     cache.bump_listings()
     return {"is_approved": True}

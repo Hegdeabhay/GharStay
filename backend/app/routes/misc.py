@@ -3,13 +3,11 @@ from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from pymongo.database import Database
 
 from .. import cache
 from ..config import DEMO_MODE, GOOGLE_CLIENT_ID, RAZORPAY_ENABLED, UPLOAD_DIR
 from ..database import get_db
-from ..models import Experience, User
 from ..schemas import STATES
 from ..security import current_user
 
@@ -38,7 +36,6 @@ def geocode(q: str = Query(min_length=2, max_length=100)):
     key = f"geo:{q.strip().lower()}"
     if (hit := cache.get_json(key)) is not None:
         return hit
-    # Nominatim's usage policy allows at most one request per second from an application.
     try:
         if not cache.client.set("geo:throttle", "1", nx=True, ex=1):
             raise HTTPException(429, "Please retry in a second")
@@ -47,9 +44,12 @@ def geocode(q: str = Query(min_length=2, max_length=100)):
     except Exception:
         pass
     try:
-        res = httpx.get("https://nominatim.openstreetmap.org/search",
-                        params={"q": q, "format": "json", "countrycodes": "in", "limit": 5},
-                        headers={"User-Agent": "GharStay-demo/1.0"}, timeout=8)
+        res = httpx.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": q, "format": "json", "countrycodes": "in", "limit": 5},
+            headers={"User-Agent": "GharStay-demo/1.0"},
+            timeout=8,
+        )
         res.raise_for_status()
     except httpx.HTTPError:
         raise HTTPException(502, "Location search is unavailable")
@@ -59,26 +59,37 @@ def geocode(q: str = Query(min_length=2, max_length=100)):
 
 
 @router.get("/experiences")
-def experiences(state: str = "", category: str = "", db: Session = Depends(get_db)):
-    stmt = select(Experience).order_by(Experience.id)
+def experiences(state: str = "", category: str = "", db: Database = Depends(get_db)):
+    query: dict = {}
     if state:
-        stmt = stmt.where(Experience.state == state)
+        query["state"] = state
     if category:
-        stmt = stmt.where(Experience.category == category)
+        query["category"] = category
+    docs = list(db.experiences.find(query).sort("id", 1))
+    host_ids = {d["host_id"] for d in docs}
+    hosts = {u["id"]: u for u in db.users.find({"id": {"$in": list(host_ids)}})} if host_ids else {}
     return [
-        {"id": e.id, "title": e.title, "city": e.city, "state": e.state, "price": e.price,
-         "duration": e.duration, "category": e.category, "description": e.description,
-         "image": e.image, "host_name": e.host.name}
-        for e in db.scalars(stmt)
+        {
+            "id": e["id"],
+            "title": e["title"],
+            "city": e["city"],
+            "state": e["state"],
+            "price": e["price"],
+            "duration": e["duration"],
+            "category": e["category"],
+            "description": e.get("description", ""),
+            "image": e.get("image", ""),
+            "host_name": hosts.get(e["host_id"], {}).get("name", "Host"),
+        }
+        for e in docs
     ]
 
 
 @router.post("/uploads", status_code=201)
-def upload(file: UploadFile = File(...), user: User = Depends(current_user)):
+def upload(file: UploadFile = File(...), user: dict = Depends(current_user)):
     data = file.file.read(MAX_UPLOAD + 1)
     if len(data) > MAX_UPLOAD:
         raise HTTPException(413, "Photo must be under 5 MB")
-    # Trust the file's magic bytes, not its name or declared type.
     if data.startswith(b"\xff\xd8\xff"):
         ext = ".jpg"
     elif data.startswith(b"\x89PNG\r\n\x1a\n"):

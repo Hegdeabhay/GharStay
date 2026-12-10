@@ -1,21 +1,11 @@
 """Demo data. Every host, guest, review and verification badge here is fictional sample data."""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from pymongo.database import Database
 
 from .config import today_ist
-from .models import (
-    Booking,
-    CleaningTask,
-    Experience,
-    Listing,
-    ManagerSettings,
-    ManagerSubscription,
-    Message,
-    Review,
-    User,
-)
+from .database import next_id
+from .models import now_utc
 from .security import hash_secret
 from .services import price_breakdown
 
@@ -24,7 +14,6 @@ def unsplash(photo_id: str) -> str:
     return f"https://images.unsplash.com/photo-{photo_id}?auto=format&fit=crop&w=1200&q=70"
 
 
-# Photo pools by theme. The frontend shows a drawn placeholder if any URL fails to load.
 PHOTOS = {
     "heritage": ["1524492412937-b28074a5d7da", "1477587458883-47145ed94245", "1599661046289-e31897846e41"],
     "desert": ["1473580044384-7ba9967e16a0", "1509316785289-025f5b846b35", "1451337516015-6b6e9a44a8a3"],
@@ -37,7 +26,6 @@ PHOTOS = {
 ROOMS = ["1566073771259-6a8506099945", "1522708323590-d24dbb6b0267", "1505693416388-ac5ce068fe85",
          "1493809842364-78817add7ffb", "1512917774080-9991f1c4c750"]
 
-# title, city, state, pincode, lat, lng, price, host, type, category, food, languages, photo theme, temple, station
 STAYS = [
     ("Jaipur Haveli", "Jaipur", "Rajasthan", "302002", 26.9239, 75.8267, 2500, "Mahendra Singh Shekhawat", "homestay", "desert", "veg", ["Hindi", "English", "Rajasthani"], "heritage", ("Govind Dev Ji Temple", 1.2), ("Jaipur Junction", 4.5)),
     ("Jodhpur Blue House", "Jodhpur", "Rajasthan", "342001", 26.2967, 73.0187, 1800, "Kavita Purohit", "homestay", "desert", "jain", ["Hindi", "English"], "heritage", ("Chamunda Mataji Temple", 1.5), ("Jodhpur Junction", 2.3)),
@@ -82,98 +70,200 @@ EXPERIENCES = [
 
 AMENITIES = ["WiFi", "Hot Water", "Parking", "Home Food", "Kitchen", "Power Backup", "AC", "Bonfire", "Garden", "TV"]
 GUESTS = ["Demo Guest Asha", "Demo Guest Ravi", "Demo Guest Meera"]
-COMMENTS = ["Sample review: warm hosts and lovely home food.", "Sample review: clean rooms and a great view.",
-            "Sample review: easy to find and very peaceful."]
+COMMENTS = [
+    "Sample review: warm hosts and lovely home food.",
+    "Sample review: clean rooms and a great view.",
+    "Sample review: easy to find and very peaceful.",
+]
 
 
-def seed(db: Session) -> bool:
-    if db.scalar(select(func.count()).select_from(User)):
+def _user_doc(
+    name: str, phone: str | None = None, email: str | None = None, password_hash: str | None = None,
+    role: str = "guest", state: str = "", is_verified: bool = True, email_verified: bool = True,
+    phone_verified: bool = True, verification_method: str | None = "email",
+    aadhaar_verified: bool = False, kyc_requested: bool = False, bank_account: str = "",
+) -> dict:
+    return {
+        "id": next_id("users"),
+        "name": name,
+        "phone": phone,
+        "email": email,
+        "password_hash": password_hash,
+        "role": role,
+        "avatar_url": "",
+        "is_verified": is_verified,
+        "email_verified": email_verified,
+        "phone_verified": phone_verified,
+        "verification_method": verification_method,
+        "aadhaar_verified": aadhaar_verified,
+        "kyc_requested": kyc_requested,
+        "bank_account": bank_account,
+        "language": "en",
+        "state": state,
+        "created_at": now_utc(),
+    }
+
+
+def seed(db: Database) -> bool:
+    if db.users.count_documents({}) > 0:
         return False
+
     demo_pw = hash_secret("password123")
-    admin = User(name="GharStay Admin", phone="9000000000", email="admin@gharstay.in", password_hash=demo_pw,
-                 role="admin", is_verified=True, email_verified=True, phone_verified=True, verification_method="email")
-    guest = User(name="Demo Guest Asha", phone="9000000001", email="asha@gharstay.in", password_hash=demo_pw,
-                 role="guest", is_verified=True, email_verified=True, phone_verified=True, verification_method="email")
+    admin = _user_doc("GharStay Admin", phone="9000000000", email="admin@gharstay.in", password_hash=demo_pw, role="admin")
+    guest = _user_doc("Demo Guest Asha", phone="9000000001", email="asha@gharstay.in", password_hash=demo_pw, role="guest")
     others = [
-        User(name=n, phone=f"900000000{i + 2}", email=f"guest{i + 2}@gharstay.in", password_hash=demo_pw,
-             is_verified=True, email_verified=True, phone_verified=True, verification_method="email")
+        _user_doc(n, phone=f"900000000{i + 2}", email=f"guest{i + 2}@gharstay.in", password_hash=demo_pw)
         for i, n in enumerate(GUESTS[1:])
     ]
+    pending = _user_doc(
+        "Demo New Host", phone="9000000009", email="newhost@gharstay.in", password_hash=demo_pw,
+        role="host", state="Odisha", kyc_requested=True,
+    )
+    manager = _user_doc(
+        "Jaipur Stays Manager", phone="9700000000", email="manager@gharstay.in", password_hash=demo_pw,
+        role="property_manager", state="Rajasthan",
+    )
     hosts = [
-        User(name=s[7], phone=f"98000000{i:02d}", email=f"host{i}@gharstay.in", password_hash=demo_pw,
-             role="host", state=s[2], is_verified=True, email_verified=True, phone_verified=True,
-             verification_method="email", aadhaar_verified=True, bank_account="XXXXXX0000")
+        _user_doc(
+            s[7], phone=f"98000000{i:02d}", email=f"host{i}@gharstay.in", password_hash=demo_pw,
+            role="host", state=s[2], aadhaar_verified=True, bank_account="XXXXXX0000",
+        )
         for i, s in enumerate(STAYS)
     ]
-    pending = User(name="Demo New Host", phone="9000000009", email="newhost@gharstay.in", password_hash=demo_pw,
-                   role="host", state="Odisha", is_verified=True, email_verified=True, phone_verified=True,
-                   kyc_requested=True)
-    manager = User(name="Jaipur Stays Manager", phone="9700000000", email="manager@gharstay.in", password_hash=demo_pw,
-                   role="property_manager", state="Rajasthan", is_verified=True, email_verified=True,
-                   phone_verified=True, verification_method="email")
-    db.add_all([admin, guest, *others, pending, manager, *hosts])
-    db.flush()
+    db.users.insert_many([admin, guest, *others, pending, manager, *hosts])
 
     listings = []
     for i, (title, city, state, pin, lat, lng, price, _, ptype, cat, food, langs, theme, temple, station) in enumerate(STAYS):
         pool = PHOTOS[theme]
         photos = [pool[i % 3], ROOMS[i % 5], pool[(i + 1) % 3], ROOMS[(i + 2) % 5], ROOMS[(i + 4) % 5]]
         extra = ["AC"] if cat in ("beach", "desert", "temple") else ["Bonfire"]
-        amenities = sorted({"Hot Water", "Home Food", AMENITIES[i % 3], "Parking" if i % 2 else "WiFi",
-                            "Garden" if ptype != "houseboat" else "Power Backup", *extra})
-        listing = Listing(
-            host_id=hosts[i].id, manager_id=(manager.id if i < 6 else None), title=title, city=city, state=state, pincode=pin,
-            address=f"Demo address {i + 1}, {city}", latitude=lat, longitude=lng, price_per_night=price,
-            description=(f"{title} is a family-run {ptype} in {city}, {state}. Wake up to local views, "
-                         "eat home-cooked food and let your hosts show you around like a neighbour would."),
-            max_guests=2 + i % 5, bedrooms=1 + i % 3, beds=1 + i % 4, bathrooms=1 + i % 2,
-            property_type=ptype, category=cat, food_type=food, amenities=amenities,
-            rules={"bachelors_allowed": i % 4 != 1, "smoking_allowed": i % 7 == 2, "pets_allowed": i % 3 == 0},
-            images=[unsplash(p) for p in photos], languages=langs,
-            nearby=[{"type": "Temple", "name": temple[0], "km": temple[1]},
-                    {"type": "Railway Station", "name": station[0], "km": station[1]}],
-            is_approved=True,
-        )
+        amenities = sorted({
+            "Hot Water", "Home Food", AMENITIES[i % 3], "Parking" if i % 2 else "WiFi",
+            "Garden" if ptype != "houseboat" else "Power Backup", *extra,
+        })
+        listing = {
+            "id": next_id("listings"),
+            "host_id": hosts[i]["id"],
+            "manager_id": manager["id"] if i < 6 else None,
+            "title": title,
+            "description": (
+                f"{title} is a family-run {ptype} in {city}, {state}. Wake up to local views, "
+                "eat home-cooked food and let your hosts show you around like a neighbour would."
+            ),
+            "city": city,
+            "state": state,
+            "pincode": pin,
+            "address": f"Demo address {i + 1}, {city}",
+            "latitude": lat,
+            "longitude": lng,
+            "location": {"type": "Point", "coordinates": [lng, lat]},
+            "price_per_night": price,
+            "max_guests": 2 + i % 5,
+            "bedrooms": 1 + i % 3,
+            "beds": 1 + i % 4,
+            "bathrooms": 1 + i % 2,
+            "property_type": ptype,
+            "category": cat,
+            "amenities": amenities,
+            "food_type": food,
+            "rules": {"bachelors_allowed": i % 4 != 1, "smoking_allowed": i % 7 == 2, "pets_allowed": i % 3 == 0},
+            "images": [unsplash(p) for p in photos],
+            "languages": langs,
+            "nearby": [
+                {"type": "Temple", "name": temple[0], "km": temple[1]},
+                {"type": "Railway Station", "name": station[0], "km": station[1]},
+            ],
+            "is_active": True,
+            "is_approved": True,
+            "rating": 0.0,
+            "total_reviews": 0,
+            "created_at": now_utc(),
+        }
         listings.append(listing)
-        db.add(listing)
-    db.flush()
+    db.listings.insert_many(listings)
 
-    # Past stays give the reviews, host earnings and admin charts something real to compute from.
     people = [guest, *others]
     today = today_ist()
+    bookings_to_insert = []
+    reviews_to_insert = []
     for i, listing in enumerate(listings):
         person = people[i % 3]
         start = today - timedelta(days=10 + i * 5)
-        price = price_breakdown(listing.price_per_night, 2)
-        db.add(Booking(
-            listing_id=listing.id, guest_id=person.id, check_in=start, check_out=start + timedelta(2), guests=2,
-            status="completed", payment_method="upi", payment_id=f"pay_seed_{i}",
-            total_price=price["total_price"], platform_fee=price["platform_fee"], host_payout=price["host_payout"],
-            created_at=start - timedelta(days=7),
-        ))
-        if i != 0:  # listing 1 is left unreviewed so the demo guest can try writing a review
+        price = price_breakdown(listing["price_per_night"], 2)
+        bookings_to_insert.append({
+            "id": next_id("bookings"),
+            "listing_id": listing["id"],
+            "guest_id": person["id"],
+            "check_in": start.isoformat(),
+            "check_out": (start + timedelta(2)).isoformat(),
+            "guests": 2,
+            "status": "completed",
+            "payment_method": "upi",
+            "payment_id": f"pay_seed_{i}",
+            "order_id": None,
+            "total_price": price["total_price"],
+            "platform_fee": price["platform_fee"],
+            "host_payout": price["host_payout"],
+            "created_at": datetime.combine(start - timedelta(days=7), datetime.min.time(), tzinfo=timezone.utc),
+        })
+        if i != 0:
             rating = 4 if i % 3 == 0 else 5
-            db.add(Review(listing_id=listing.id, guest_id=person.id, rating=rating, comment=COMMENTS[i % 3]))
-            listing.rating, listing.total_reviews = rating, 1
+            reviews_to_insert.append({
+                "id": next_id("reviews"),
+                "listing_id": listing["id"],
+                "guest_id": person["id"],
+                "rating": rating,
+                "comment": COMMENTS[i % 3],
+                "photos": [],
+                "created_at": now_utc(),
+            })
+            db.listings.update_one({"id": listing["id"]}, {"$set": {"rating": float(rating), "total_reviews": 1}})
 
-    for title, city, state, price, host_idx, duration, cat, photo, desc in EXPERIENCES:
-        db.add(Experience(title=title, city=city, state=state, price=price, host_id=hosts[host_idx].id,
-                          duration=duration, category=cat, image=unsplash(photo), description=desc))
+    if bookings_to_insert:
+        db.bookings.insert_many(bookings_to_insert)
+    if reviews_to_insert:
+        db.reviews.insert_many(reviews_to_insert)
 
-    # Manager demo data: subscription, direct website, upcoming bookings, multi-channel inbox & cleaning tasks
-    db.add(ManagerSubscription(manager_id=manager.id, plan="pro", price=999, listings_limit=50))
-    db.add(ManagerSettings(
-        manager_id=manager.id,
-        slug="jaipur-stays",
-        brand_name="Jaipur Stays & Heritage Villas",
-        rules={
+    exp_docs = [
+        {
+            "id": next_id("experiences"),
+            "title": title,
+            "city": city,
+            "state": state,
+            "price": price,
+            "host_id": hosts[host_idx]["id"],
+            "duration": duration,
+            "category": cat,
+            "description": desc,
+            "image": unsplash(photo),
+        }
+        for title, city, state, price, host_idx, duration, cat, photo, desc in EXPERIENCES
+    ]
+    db.experiences.insert_many(exp_docs)
+
+    db.manager_subscriptions.insert_one({
+        "id": next_id("manager_subscriptions"),
+        "manager_id": manager["id"],
+        "plan": "pro",
+        "price": 999,
+        "listings_limit": 50,
+        "created_at": now_utc(),
+    })
+    db.manager_settings.insert_one({
+        "id": next_id("manager_settings"),
+        "manager_id": manager["id"],
+        "slug": "jaipur-stays",
+        "brand_name": "Jaipur Stays & Heritage Villas",
+        "rules": {
             "rule_booking_checkin_msg": True,
             "rule_checkout_cleaning_task": True,
             "rule_pre_checkin_otp": True,
             "rule_checkout_review_request": True,
         },
-        auto_reply_after_10pm=True,
-    ))
+        "auto_reply_after_10pm": True,
+        "updated_at": now_utc(),
+    })
+
     channels = ["gharstay", "airbnb", "booking"]
     sample_msgs = [
         "Hi! What time is check-in and is parking available?",
@@ -182,23 +272,41 @@ def seed(db: Session) -> bool:
     ]
     for idx in range(3):
         l = listings[idx]
-        p = price_breakdown(l.price_per_night, 2)
+        p = price_breakdown(l["price_per_night"], 2)
         b_in = today + timedelta(days=2 + idx * 3)
-        b = Booking(
-            listing_id=l.id, guest_id=people[idx % 3].id, check_in=b_in, check_out=b_in + timedelta(2),
-            guests=2, status="confirmed" if idx < 2 else "pending", payment_method="upi",
-            payment_id=f"pay_mgr_{idx}", total_price=p["total_price"],
-            platform_fee=p["platform_fee"], host_payout=p["host_payout"],
-        )
-        db.add(b)
-        db.flush()
-        db.add(Message(booking_id=b.id, sender_id=people[idx % 3].id, channel=channels[idx],
-                       is_read=False, message=sample_msgs[idx]))
-        db.add(CleaningTask(
-            listing_id=l.id, booking_id=b.id,
-            cleaner_name=["Ramesh Kumar", "Sita Devi", "Mohan Lal"][idx],
-            cleaner_phone=["9811111111", "9822222222", "9833333333"][idx],
-            status=["todo", "in_progress", "done"][idx],
-        ))
-    db.commit()
+        b_id = next_id("bookings")
+        db.bookings.insert_one({
+            "id": b_id,
+            "listing_id": l["id"],
+            "guest_id": people[idx % 3]["id"],
+            "check_in": b_in.isoformat(),
+            "check_out": (b_in + timedelta(2)).isoformat(),
+            "guests": 2,
+            "status": "confirmed" if idx < 2 else "pending",
+            "payment_method": "upi",
+            "payment_id": f"pay_mgr_{idx}",
+            "order_id": None,
+            "total_price": p["total_price"],
+            "platform_fee": p["platform_fee"],
+            "host_payout": p["host_payout"],
+            "created_at": now_utc(),
+        })
+        db.messages.insert_one({
+            "id": next_id("messages"),
+            "booking_id": b_id,
+            "sender_id": people[idx % 3]["id"],
+            "channel": channels[idx],
+            "is_read": False,
+            "message": sample_msgs[idx],
+            "created_at": now_utc(),
+        })
+        db.cleaning_tasks.insert_one({
+            "id": next_id("cleaning_tasks"),
+            "listing_id": l["id"],
+            "booking_id": b_id,
+            "cleaner_name": ["Ramesh Kumar", "Sita Devi", "Mohan Lal"][idx],
+            "cleaner_phone": ["9811111111", "9822222222", "9833333333"][idx],
+            "status": ["todo", "in_progress", "done"][idx],
+            "created_at": now_utc(),
+        })
     return True

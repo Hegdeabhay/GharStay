@@ -1,22 +1,22 @@
+import re
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, exists, func, or_, select
-from sqlalchemy.orm import Session, joinedload
+from pymongo.database import Database
 
 from .. import cache
 from ..config import AUTO_APPROVE_LISTINGS
-from ..database import get_db
-from ..models import BlockedDate, Booking, Listing, Review, User, Wishlist
+from ..database import get_db, next_id
+from ..models import now_utc
 from ..schemas import NORTHEAST, ListingIn
 from ..security import current_user, host_user, optional_user
-from ..services import listing_out, refresh_statuses, unavailable_days
+from ..services import iso_dt, listing_out, refresh_statuses, unavailable_days
 
 router = APIRouter(prefix="/api", tags=["listings"])
 
 
-def contains(column, text: str):
-    return func.lower(column).contains(text.strip().lower(), autoescape=True)
+def _regex(text: str):
+    return {"$regex": re.escape(text.strip()), "$options": "i"}
 
 
 @router.get("/listings")
@@ -26,119 +26,157 @@ def search(
     min_price: int | None = Query(None, ge=0), max_price: int | None = Query(None, ge=0),
     guests: int | None = Query(None, ge=1), check_in: date | None = None, check_out: date | None = None,
     lat: float | None = None, lng: float | None = None, radius_km: float = Query(100, gt=0, le=1000),
-    db: Session = Depends(get_db),
+    db: Database = Depends(get_db),
 ):
     params = {k: str(v) for k, v in locals().items() if k != "db" and v not in (None, "")}
     key = f"search:{cache.listings_version()}:{sorted(params.items())}"
     if (hit := cache.get_json(key)) is not None:
         return hit
 
-    stmt = select(Listing).options(joinedload(Listing.host)).where(Listing.is_active, Listing.is_approved)
+    match: dict = {"is_active": True, "is_approved": True}
     if state:
-        stmt = stmt.where(Listing.state == state)
+        match["state"] = state
     if region == "northeast":
-        stmt = stmt.where(Listing.state.in_(NORTHEAST))
+        match["state"] = {"$in": NORTHEAST}
     if city:
-        stmt = stmt.where(contains(Listing.city, city))
+        match["city"] = _regex(city)
     if q:
-        stmt = stmt.where(or_(contains(Listing.city, q), contains(Listing.state, q), contains(Listing.title, q)))
+        rx = _regex(q)
+        match["$or"] = [{"city": rx}, {"state": rx}, {"title": rx}]
     if category:
-        stmt = stmt.where(Listing.category == category)
+        match["category"] = category
     if property_type:
-        stmt = stmt.where(Listing.property_type == property_type)
+        match["property_type"] = property_type
     if food:
-        # "both" kitchens serve veg and non-veg; Jain kitchens are also vegetarian.
         accepted = {"veg": ["veg", "jain", "both"], "non-veg": ["non-veg", "both"],
                     "jain": ["jain"], "both": ["both"]}.get(food, [food])
-        stmt = stmt.where(Listing.food_type.in_(accepted))
-    for item in filter(None, amenities.split(",")):
-        stmt = stmt.where(Listing.amenities.contains([item]))
-    if min_price is not None:
-        stmt = stmt.where(Listing.price_per_night >= min_price)
-    if max_price is not None:
-        stmt = stmt.where(Listing.price_per_night <= max_price)
+        match["food_type"] = {"$in": accepted}
+    amenity_list = [a for a in amenities.split(",") if a]
+    if amenity_list:
+        match["amenities"] = {"$all": amenity_list}
+    if min_price is not None or max_price is not None:
+        price_q: dict = {}
+        if min_price is not None:
+            price_q["$gte"] = min_price
+        if max_price is not None:
+            price_q["$lte"] = max_price
+        match["price_per_night"] = price_q
     if guests:
-        stmt = stmt.where(Listing.max_guests >= guests)
+        match["max_guests"] = {"$gte": guests}
+
     if check_in and check_out and check_out > check_in:
         refresh_statuses(db)
-        stmt = stmt.where(
-            ~exists().where(and_(Booking.listing_id == Listing.id, Booking.status.in_(["pending", "confirmed"]),
-                                 Booking.check_in < check_out, Booking.check_out > check_in)),
-            ~exists().where(and_(BlockedDate.listing_id == Listing.id,
-                                 BlockedDate.day >= check_in, BlockedDate.day < check_out)),
-        )
-    if lat is not None and lng is not None:
-        point = func.ST_GeogFromText(f"SRID=4326;POINT({float(lng)} {float(lat)})")
-        stmt = stmt.where(func.ST_DWithin(Listing.location, point, radius_km * 1000)).order_by(
-            func.ST_Distance(Listing.location, point))
-    else:
-        stmt = stmt.order_by(Listing.created_at.desc(), Listing.id.desc())
+        ci_s, co_s = check_in.isoformat(), check_out.isoformat()
+        busy_ids = set(db.bookings.distinct(
+            "listing_id",
+            {"status": {"$in": ["pending", "confirmed"]}, "check_in": {"$lt": co_s}, "check_out": {"$gt": ci_s}},
+        ))
+        busy_ids.update(db.blocked_dates.distinct(
+            "listing_id",
+            {"day": {"$gte": ci_s, "$lt": co_s}},
+        ))
+        if busy_ids:
+            match["id"] = {"$nin": list(busy_ids)}
 
-    result = [listing_out(l) for l in db.scalars(stmt.limit(200))]
+    if lat is not None and lng is not None:
+        docs = list(db.listings.aggregate([
+            {
+                "$geoNear": {
+                    "near": {"type": "Point", "coordinates": [float(lng), float(lat)]},
+                    "distanceField": "dist_m",
+                    "maxDistance": radius_km * 1000,
+                    "query": match,
+                    "spherical": True,
+                }
+            },
+            {"$limit": 200},
+        ]))
+    else:
+        docs = list(db.listings.find(match).sort([("created_at", -1), ("id", -1)]).limit(200))
+
+    host_ids = {d["host_id"] for d in docs}
+    hosts = {u["id"]: u for u in db.users.find({"id": {"$in": list(host_ids)}})} if host_ids else {}
+    result = [listing_out(db, l, host_doc=hosts.get(l["host_id"])) for l in docs]
     cache.set_json(key, result, ttl=30)
     return result
 
 
 @router.get("/listings/{listing_id}")
-def detail(listing_id: int, user: User | None = Depends(optional_user), db: Session = Depends(get_db)):
-    listing = db.get(Listing, listing_id)
-    owner = bool(user and listing and (user.id == listing.host_id or user.role == "admin"))
-    if not listing or (not owner and not (listing.is_active and listing.is_approved)):
+def detail(listing_id: int, user: dict | None = Depends(optional_user), db: Database = Depends(get_db)):
+    listing = db.listings.find_one({"id": listing_id})
+    owner = bool(user and listing and (user["id"] in (listing["host_id"], listing.get("manager_id")) or user.get("role") == "admin"))
+    if not listing or (not owner and not (listing.get("is_active") and listing.get("is_approved"))):
         raise HTTPException(404, "Listing not found")
     refresh_statuses(db)
-    data = listing_out(listing, exact=owner)
-    reviews = db.scalars(select(Review).options(joinedload(Review.guest))
-                         .where(Review.listing_id == listing_id).order_by(Review.created_at.desc()))
+    data = listing_out(db, listing, exact=owner)
+    reviews = list(db.reviews.find({"listing_id": listing_id}).sort("created_at", -1))
+    guest_ids = {r["guest_id"] for r in reviews}
+    guests = {u["id"]: u for u in db.users.find({"id": {"$in": list(guest_ids)}})} if guest_ids else {}
     data["reviews"] = [
-        {"id": r.id, "rating": r.rating, "comment": r.comment, "photos": r.photos,
-         "guest_name": r.guest.name, "created_at": r.created_at.isoformat()}
+        {
+            "id": r["id"],
+            "rating": r["rating"],
+            "comment": r["comment"],
+            "photos": r.get("photos", []),
+            "guest_name": guests.get(r["guest_id"], {}).get("name", "Guest"),
+            "created_at": iso_dt(r.get("created_at")),
+        }
         for r in reviews
     ]
     data["unavailable"] = sorted(d.isoformat() for d in unavailable_days(db, listing_id))
-    data["host"]["languages"] = listing.languages
+    data["host"]["languages"] = listing.get("languages", [])
     return data
 
 
 @router.post("/listings", status_code=201)
-def create(body: ListingIn, user: User = Depends(host_user), db: Session = Depends(get_db)):
-    if not user.email_verified:
+def create(body: ListingIn, user: dict = Depends(host_user), db: Database = Depends(get_db)):
+    if not user.get("email_verified"):
         raise HTTPException(403, "Please verify your email to create a listing")
     data = body.model_dump()
-    manager_id = user.id if user.role == "property_manager" else None
-    listing = Listing(host_id=user.id, manager_id=manager_id, is_approved=AUTO_APPROVE_LISTINGS, **data)
-    db.add(listing)
-    db.commit()
-    db.refresh(listing)
+    manager_id = user["id"] if user.get("role") == "property_manager" else None
+    listing = {
+        "id": next_id("listings"),
+        "host_id": user["id"],
+        "manager_id": manager_id,
+        "is_active": True,
+        "is_approved": AUTO_APPROVE_LISTINGS,
+        "rating": 0.0,
+        "total_reviews": 0,
+        "location": {"type": "Point", "coordinates": [data["longitude"], data["latitude"]]},
+        "created_at": now_utc(),
+        **data,
+    }
+    db.listings.insert_one(listing)
     cache.bump_listings()
-    return listing_out(listing, exact=True)
+    return listing_out(db, listing, exact=True)
 
 
 @router.put("/listings/{listing_id}/active")
-def set_active(listing_id: int, active: bool, user: User = Depends(host_user), db: Session = Depends(get_db)):
-    listing = db.get(Listing, listing_id)
-    if not listing or listing.host_id != user.id:
+def set_active(listing_id: int, active: bool, user: dict = Depends(host_user), db: Database = Depends(get_db)):
+    listing = db.listings.find_one({"id": listing_id})
+    if not listing or listing["host_id"] != user["id"]:
         raise HTTPException(404, "Listing not found")
-    listing.is_active = active
-    db.commit()
+    db.listings.update_one({"id": listing_id}, {"$set": {"is_active": active}})
     cache.bump_listings()
     return {"is_active": active}
 
 
 @router.get("/wishlist")
-def wishlist(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    rows = db.scalars(select(Listing).join(Wishlist, Wishlist.listing_id == Listing.id)
-                      .where(Wishlist.user_id == user.id, Listing.is_active, Listing.is_approved))
-    return [listing_out(l) for l in rows]
+def wishlist(user: dict = Depends(current_user), db: Database = Depends(get_db)):
+    lids = [w["listing_id"] for w in db.wishlists.find({"user_id": user["id"]})]
+    if not lids:
+        return []
+    rows = list(db.listings.find({"id": {"$in": lids}, "is_active": True, "is_approved": True}))
+    return [listing_out(db, l) for l in rows]
 
 
 @router.put("/wishlist/{listing_id}")
-def toggle_wishlist(listing_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    if not db.get(Listing, listing_id):
+def toggle_wishlist(listing_id: int, user: dict = Depends(current_user), db: Database = Depends(get_db)):
+    if not db.listings.find_one({"id": listing_id}):
         raise HTTPException(404, "Listing not found")
-    row = db.scalar(select(Wishlist).where(Wishlist.user_id == user.id, Wishlist.listing_id == listing_id))
+    row = db.wishlists.find_one({"user_id": user["id"], "listing_id": listing_id})
     if row:
-        db.delete(row)
-    else:
-        db.add(Wishlist(user_id=user.id, listing_id=listing_id))
-    db.commit()
-    return {"saved": not row}
+        db.wishlists.delete_one({"user_id": user["id"], "listing_id": listing_id})
+        return {"saved": False}
+    db.wishlists.insert_one({"user_id": user["id"], "listing_id": listing_id})
+    return {"saved": True}

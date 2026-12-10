@@ -2,7 +2,8 @@ import os
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg://gharstay:gharstay@localhost:5432/gharstay")
+MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
+MONGODB_DB = os.getenv("MONGODB_DB", "gharstay")
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 DEMO_MODE = os.getenv("DEMO_MODE", "true").lower() == "true"
 SECRET_KEY = os.getenv("SECRET_KEY") or "dev-only-secret-change-me-before-deploying-1234"

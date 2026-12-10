@@ -69,59 +69,59 @@ def send_password_reset_email(to_email: str, token: str):
     send_email(to_email, "Reset your GharStay password", text)
 
 
-def send_booking_confirmation_emails(booking, guest, host, listing):
-    if guest.email:
+def send_booking_confirmation_emails(booking: dict, guest: dict, host: dict, listing: dict):
+    if guest.get("email"):
         send_email(
-            guest.email,
-            f"Booking Confirmed: {listing.title}",
+            guest["email"],
+            f"Booking Confirmed: {listing['title']}",
             (
-                f"Namaste {guest.name},\n\n"
-                f"Your booking #{booking.id} at {listing.title} ({listing.city}, {listing.state}) is confirmed!\n"
-                f"Check-in: {booking.check_in} (12:00 PM)\n"
-                f"Check-out: {booking.check_out} (11:00 AM)\n"
-                f"Guests: {booking.guests}\n"
-                f"Total Paid: ₹{booking.total_price}\n"
-                f"Address: {listing.address}, {listing.city}, {listing.state} - {listing.pincode}\n"
-                f"Host Phone: {host.phone or 'Available in My Trips'}\n\n"
+                f"Namaste {guest.get('name', 'Guest')},\n\n"
+                f"Your booking #{booking['id']} at {listing['title']} ({listing['city']}, {listing['state']}) is confirmed!\n"
+                f"Check-in: {booking['check_in']} (12:00 PM)\n"
+                f"Check-out: {booking['check_out']} (11:00 AM)\n"
+                f"Guests: {booking['guests']}\n"
+                f"Total Paid: ₹{booking['total_price']}\n"
+                f"Address: {listing.get('address', '')}, {listing['city']}, {listing['state']} - {listing.get('pincode', '')}\n"
+                f"Host Phone: {host.get('phone') or 'Available in My Trips'}\n\n"
                 "Have a wonderful stay!\nTeam GharStay"
             ),
         )
-    if host.email:
+    if host.get("email"):
         send_email(
-            host.email,
-            f"New Confirmed Booking: {listing.title}",
+            host["email"],
+            f"New Confirmed Booking: {listing['title']}",
             (
-                f"Namaste {host.name},\n\n"
-                f"You have a new confirmed booking #{booking.id} for {listing.title}.\n"
-                f"Guest: {guest.name} ({guest.phone or guest.email})\n"
-                f"Check-in: {booking.check_in} (12:00 PM)\n"
-                f"Check-out: {booking.check_out}\n"
-                f"Your Payout: ₹{booking.host_payout}\n\n"
+                f"Namaste {host.get('name', 'Host')},\n\n"
+                f"You have a new confirmed booking #{booking['id']} for {listing['title']}.\n"
+                f"Guest: {guest.get('name', 'Guest')} ({guest.get('phone') or guest.get('email')})\n"
+                f"Check-in: {booking['check_in']} (12:00 PM)\n"
+                f"Check-out: {booking['check_out']}\n"
+                f"Your Payout: ₹{booking['host_payout']}\n\n"
                 "Team GharStay"
             ),
         )
 
 
-def send_cancellation_emails(booking, guest, host, listing):
-    if guest.email:
+def send_cancellation_emails(booking: dict, guest: dict, host: dict, listing: dict):
+    if guest.get("email"):
         send_email(
-            guest.email,
-            f"Booking Cancelled: {listing.title}",
-            f"Namaste {guest.name},\n\nYour booking #{booking.id} at {listing.title} ({booking.check_in} to {booking.check_out}) has been cancelled.\n\nTeam GharStay",
+            guest["email"],
+            f"Booking Cancelled: {listing['title']}",
+            f"Namaste {guest.get('name', 'Guest')},\n\nYour booking #{booking['id']} at {listing['title']} ({booking['check_in']} to {booking['check_out']}) has been cancelled.\n\nTeam GharStay",
         )
-    if host.email:
+    if host.get("email"):
         send_email(
-            host.email,
-            f"Booking Cancelled: {listing.title}",
-            f"Namaste {host.name},\n\nBooking #{booking.id} by {guest.name} at {listing.title} ({booking.check_in} to {booking.check_out}) was cancelled.\n\nTeam GharStay",
+            host["email"],
+            f"Booking Cancelled: {listing['title']}",
+            f"Namaste {host.get('name', 'Host')},\n\nBooking #{booking['id']} by {guest.get('name', 'Guest')} at {listing['title']} ({booking['check_in']} to {booking['check_out']}) was cancelled.\n\nTeam GharStay",
         )
 
 
-def send_payout_email(host, amount: int, booking_id: int | None = None):
-    if host.email:
+def send_payout_email(host: dict, amount: int, booking_id: int | None = None):
+    if host.get("email"):
         ref = f" for booking #{booking_id}" if booking_id else ""
         send_email(
-            host.email,
+            host["email"],
             f"Payout Sent: ₹{amount}",
-            f"Namaste {host.name},\n\n₹{amount} sent to your bank{ref} ({host.bank_account or 'registered account'}).\n\nTeam GharStay",
+            f"Namaste {host.get('name', 'Host')},\n\n₹{amount} sent to your bank{ref} ({host.get('bank_account') or 'registered account'}).\n\nTeam GharStay",
         )
