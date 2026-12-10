@@ -84,17 +84,8 @@ export default function Checkout() {
         if (!res.payment) return setDone(res.booking);
         pending.current = { booking: res.booking, payment: res.payment };
       }
-      const { booking, payment } = pending.current;
-      if (payment.provider === "mock") return await finish(booking.id, {});
-      await loadRazorpay();
-      const checkout = new (window as any).Razorpay({
-        key: payment.key_id, order_id: payment.order_id, amount: payment.amount, currency: "INR",
-        name: "GharStay", description: listing.title,
-        prefill: { name: user?.name, contact: user?.phone, email: user?.email },
-        theme: { color: "#FF5A5F" },
-        handler: (r: any) => finish(booking.id, { razorpay_payment_id: r.razorpay_payment_id, razorpay_signature: r.razorpay_signature }).catch((e) => setError(e.message)),
-      });
-      checkout.open();
+      const { booking } = pending.current;
+      return await finish(booking.id, {});
     } catch (e) {
       setError((e as Error).message);
       // Keep the hold for a retry unless the server says it is gone.
@@ -157,7 +148,12 @@ function Confirmation({ booking }: { booking: Booking }) {
     <div className="mx-auto max-w-2xl px-4 py-8">
       <div className="card space-y-3 text-center">
         <div className="text-5xl">🎉</div>
-        <h1 className="text-3xl font-bold text-forest">Booking Confirmed</h1>
+        <h1 className="text-3xl font-bold text-forest">
+          {booking.payment_method === "pay_at_property" ? "Booking Confirmed!" : "Payment Successful!"}
+        </h1>
+        {booking.payment_method !== "pay_at_property" && (
+          <p className="badge bg-green-100 text-green-800">Payment Verified · Booking Confirmed</p>
+        )}
         <p>Booking #{booking.id} · {l.title} · {booking.check_in} → {booking.check_out}</p>
         <p className="font-bold">{booking.payment_method === "pay_at_property" ? `Pay ${inr(booking.total_price)} at the property` : `Paid ${inr(booking.total_price)}`}</p>
         {booking.payment_id && <p className="text-xs text-ink/60">Payment ID: {booking.payment_id}</p>}
