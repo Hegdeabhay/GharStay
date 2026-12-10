@@ -12,17 +12,6 @@ import { guestFee, nightsBetween } from "./ListingDetail";
 const METHODS = [["upi", "UPI (GPay / PhonePe / Paytm)"], ["card", "Credit / Debit Card"], ["netbanking", "Net Banking"], ["emi", "EMI"], ["pay_at_property", "Pay at Property"]];
 interface Payment { provider: "mock" | "razorpay"; order_id: string; amount: number; key_id?: string }
 
-function loadRazorpay() {
-  return new Promise<void>((resolve, reject) => {
-    if ((window as any).Razorpay) return resolve();
-    const s = document.createElement("script");
-    s.src = "https://checkout.razorpay.com/v1/checkout.js";
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error("Could not load Razorpay"));
-    document.body.appendChild(s);
-  });
-}
-
 export default function Checkout() {
   const { t } = useI18n();
   const { user, config } = useApp();
