@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cream: #fff8ec;
+  --color-sand: #f3e7d0;
+  --color-coral: #ff5a5f;
+  --color-coral-dark: #d93f45;
+  --color-forest: #14463a;
+  --color-ink: #26221d;
+  --font-display: Georgia, "Noto Serif", serif;
+}
+
+body { background: var(--color-cream); color: var(--color-ink); }
+h1, h2, h3 { font-family: var(--font-display); }
+.leaflet-container { z-index: 0; font-family: inherit; }
+
+@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-full bg-coral-dark px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-forest disabled:cursor-not-allowed disabled:opacity-50; }
+@utility btn-ghost { @apply inline-flex items-center justify-center rounded-full border border-forest/30 bg-white px-4 py-2 text-sm font-semibold text-forest hover:border-forest disabled:opacity-50; }
+@utility input { @apply w-full rounded-xl border border-forest/20 bg-white px-3 py-2 text-sm outline-none focus:border-coral focus:ring-2 focus:ring-coral/20; }
+@utility card { @apply rounded-2xl border border-sand bg-white p-4 shadow-sm; }
+@utility badge { @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold; }
+
+.price-pin { background: #fff; border: 2px solid #14463a; border-radius: 999px; padding: 1px 7px; font-weight: 700; font-size: 12px; color: #14463a; white-space: nowrap; width: max-content !important; height: auto !important; transform: translate(-50%, -50%); box-shadow: 0 2px 6px rgb(0 0 0 / .25); }

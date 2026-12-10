@@ -1,0 +1,204 @@
+"""Demo data. Every host, guest, review and verification badge here is fictional sample data."""
+from datetime import timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .config import today_ist
+from .models import (
+    Booking,
+    CleaningTask,
+    Experience,
+    Listing,
+    ManagerSettings,
+    ManagerSubscription,
+    Message,
+    Review,
+    User,
+)
+from .security import hash_secret
+from .services import price_breakdown
+
+
+def unsplash(photo_id: str) -> str:
+    return f"https://images.unsplash.com/photo-{photo_id}?auto=format&fit=crop&w=1200&q=70"
+
+
+# Photo pools by theme. The frontend shows a drawn placeholder if any URL fails to load.
+PHOTOS = {
+    "heritage": ["1524492412937-b28074a5d7da", "1477587458883-47145ed94245", "1599661046289-e31897846e41"],
+    "desert": ["1473580044384-7ba9967e16a0", "1509316785289-025f5b846b35", "1451337516015-6b6e9a44a8a3"],
+    "water": ["1602216056096-3b40cc0c9944", "1593693397690-362cb9666fc2", "1506905925346-21bda4d32df4"],
+    "hills": ["1506905925346-21bda4d32df4", "1464822759023-fed622ff2c3b", "1470071459604-3b5ec3a7fe05"],
+    "snow": ["1483728642387-6c3bdd6c93e5", "1519681393784-d120267933ba", "1454496522488-7a8e488e8606"],
+    "beach": ["1507525428034-b723cf961d3e", "1512343879784-a960bf40e7f2", "1519046904884-53103b34b206"],
+    "green": ["1441974231531-c6227db76b6e", "1470071459604-3b5ec3a7fe05", "1500382017468-9049fed747ef"],
+}
+ROOMS = ["1566073771259-6a8506099945", "1522708323590-d24dbb6b0267", "1505693416388-ac5ce068fe85",
+         "1493809842364-78817add7ffb", "1512917774080-9991f1c4c750"]
+
+# title, city, state, pincode, lat, lng, price, host, type, category, food, languages, photo theme, temple, station
+STAYS = [
+    ("Jaipur Haveli", "Jaipur", "Rajasthan", "302002", 26.9239, 75.8267, 2500, "Mahendra Singh Shekhawat", "homestay", "desert", "veg", ["Hindi", "English", "Rajasthani"], "heritage", ("Govind Dev Ji Temple", 1.2), ("Jaipur Junction", 4.5)),
+    ("Jodhpur Blue House", "Jodhpur", "Rajasthan", "342001", 26.2967, 73.0187, 1800, "Kavita Purohit", "homestay", "desert", "jain", ["Hindi", "English"], "heritage", ("Chamunda Mataji Temple", 1.5), ("Jodhpur Junction", 2.3)),
+    ("Jaisalmer Desert Camp", "Jaisalmer", "Rajasthan", "345001", 26.8350, 70.5400, 3000, "Salim Khan", "cottage", "desert", "both", ["Hindi", "English", "Rajasthani"], "desert", ("Jain Temples, Jaisalmer Fort", 42), ("Jaisalmer Station", 41)),
+    ("Udaipur Lake View", "Udaipur", "Rajasthan", "313001", 24.5794, 73.6830, 3500, "Neha Mewara", "villa", "village", "veg", ["Hindi", "English"], "heritage", ("Jagdish Temple", 0.5), ("Udaipur City Station", 3)),
+    ("Alleppey Houseboat", "Alappuzha", "Kerala", "688013", 9.4981, 76.3388, 4500, "Thomas Kurian", "houseboat", "backwaters", "non-veg", ["Malayalam", "English", "Hindi"], "water", ("Mullakkal Temple", 2), ("Alappuzha Station", 4)),
+    ("Munnar Tea Garden Stay", "Munnar", "Kerala", "685612", 10.0889, 77.0595, 2200, "Lakshmi Menon", "farmstay", "tea_garden", "both", ["Malayalam", "Tamil", "English"], "green", ("Subramanya Temple", 2.5), ("Aluva Station", 108)),
+    ("Wayanad Treehouse", "Wayanad", "Kerala", "673121", 11.6854, 76.1320, 2800, "Anil Varghese", "treehouse", "hills", "both", ["Malayalam", "English"], "green", ("Thirunelli Temple", 35), ("Kozhikode Station", 76)),
+    ("Kochi Heritage Home", "Kochi", "Kerala", "682001", 9.9658, 76.2421, 1800, "Mary Joseph", "homestay", "beach", "non-veg", ["Malayalam", "English"], "water", ("Pazhayannur Temple", 2), ("Ernakulam Junction", 12)),
+    ("Manali Cottage", "Manali", "Himachal Pradesh", "175131", 32.2432, 77.1892, 2000, "Rohit Thakur", "cottage", "snow", "both", ["Hindi", "English", "Pahari"], "snow", ("Hadimba Temple", 1.5), ("Joginder Nagar Station", 160)),
+    ("Shimla Homestay", "Shimla", "Himachal Pradesh", "171001", 31.1048, 77.1734, 1500, "Sunita Verma", "homestay", "hills", "veg", ["Hindi", "English"], "hills", ("Jakhoo Temple", 2), ("Shimla Station", 1.8)),
+    ("Dharamshala Mountain View", "Dharamshala", "Himachal Pradesh", "176219", 32.2396, 76.3239, 1700, "Tenzin Dolma", "homestay", "hills", "both", ["Hindi", "English", "Tibetan"], "hills", ("Bhagsunag Temple", 2), ("Pathankot Station", 88)),
+    ("Spiti Homestay", "Kaza", "Himachal Pradesh", "172114", 32.2276, 78.0710, 1200, "Dorje Chhering", "homestay", "village", "veg", ["Hindi", "Bhoti", "English"], "snow", ("Key Monastery", 14), ("Joginder Nagar Station", 300)),
+    ("Rishikesh Ganga View", "Rishikesh", "Uttarakhand", "249304", 30.1290, 78.3270, 1600, "Prakash Rawat", "homestay", "temple", "veg", ["Hindi", "English", "Garhwali"], "water", ("Trayambakeshwar Temple", 0.8), ("Yog Nagari Rishikesh Station", 6)),
+    ("Nainital Lake View", "Nainital", "Uttarakhand", "263001", 29.3919, 79.4542, 2000, "Deepa Bisht", "cottage", "hills", "both", ["Hindi", "English", "Kumaoni"], "hills", ("Naina Devi Temple", 1), ("Kathgodam Station", 34)),
+    ("Mussoorie Hills Retreat", "Mussoorie", "Uttarakhand", "248179", 30.4598, 78.0644, 1800, "Vikram Negi", "cottage", "hills", "veg", ["Hindi", "English"], "hills", ("Jwala Devi Temple", 8), ("Dehradun Station", 34)),
+    ("North Goa Villa", "Candolim", "Goa", "403515", 15.5183, 73.7629, 4000, "Savio Fernandes", "villa", "beach", "non-veg", ["Konkani", "English", "Hindi"], "beach", ("Shantadurga Temple, Dhargal", 28), ("Thivim Station", 20)),
+    ("South Goa Beach Hut", "Palolem", "Goa", "403702", 15.0100, 74.0232, 2500, "Maria D'Souza", "cottage", "beach", "both", ["Konkani", "English"], "beach", ("Mallikarjun Temple", 7), ("Canacona Station", 3)),
+    ("Anjuna Homestay", "Anjuna", "Goa", "403509", 15.5736, 73.7400, 2000, "Rajesh Naik", "homestay", "beach", "both", ["Konkani", "Hindi", "English", "Marathi"], "beach", ("Bodgeshwar Temple", 7), ("Thivim Station", 18)),
+    ("Coorg Coffee Estate", "Madikeri", "Karnataka", "571201", 12.4244, 75.7382, 2600, "Ponnamma Cariappa", "farmstay", "hills", "both", ["Kannada", "Kodava", "English"], "green", ("Omkareshwara Temple", 1.5), ("Mysuru Junction", 120)),
+    ("Hampi Heritage Stay", "Hampi", "Karnataka", "583239", 15.3350, 76.4600, 1400, "Basavaraj Patil", "homestay", "temple", "veg", ["Kannada", "Hindi", "English", "Telugu"], "heritage", ("Virupaksha Temple", 0.4), ("Hosapete Junction", 13)),
+    ("Chikmagalur Homestay", "Chikkamagaluru", "Karnataka", "577101", 13.3161, 75.7720, 1900, "Shruthi Gowda", "farmstay", "hills", "both", ["Kannada", "English"], "green", ("Kodandarama Temple", 6), ("Kadur Station", 40)),
+    ("Ooty Tea Estate Bungalow", "Ooty", "Tamil Nadu", "643001", 11.4102, 76.6950, 2100, "Senthil Kumar", "cottage", "tea_garden", "both", ["Tamil", "English", "Kannada"], "green", ("Mariamman Temple", 1.5), ("Udagamandalam Station", 2)),
+    ("Pondicherry French House", "Puducherry", "Puducherry", "605001", 11.9338, 79.8359, 2300, "Priya Raman", "villa", "beach", "both", ["Tamil", "French", "English"], "beach", ("Manakula Vinayagar Temple", 0.6), ("Puducherry Station", 1.2)),
+    ("Srinagar Houseboat", "Srinagar", "Jammu and Kashmir", "190001", 34.1106, 74.8683, 5000, "Ghulam Nabi Dar", "houseboat", "backwaters", "non-veg", ["Kashmiri", "Urdu", "Hindi", "English"], "water", ("Shankaracharya Temple", 4), ("Srinagar Station", 12)),
+    ("Gulmarg Snow Cottage", "Gulmarg", "Jammu and Kashmir", "193403", 34.0484, 74.3805, 4500, "Firdous Ahmad", "cottage", "snow", "non-veg", ["Kashmiri", "Hindi", "English"], "snow", ("Maharani Temple", 0.5), ("Baramulla Station", 40)),
+    ("Darjeeling Tea Garden Home", "Darjeeling", "West Bengal", "734101", 27.0410, 88.2663, 2000, "Anjali Pradhan", "homestay", "tea_garden", "both", ["Nepali", "Bengali", "Hindi", "English"], "green", ("Mahakal Temple", 1), ("Darjeeling Station", 1.5)),
+    ("Sundarbans Village Stay", "Gosaba", "West Bengal", "743370", 22.1650, 88.8070, 1300, "Subrata Mondal", "homestay", "village", "non-veg", ["Bengali", "Hindi"], "water", ("Bonbibi Temple", 2), ("Canning Station", 50)),
+    ("Shillong Homestay", "Shillong", "Meghalaya", "793001", 25.5788, 91.8933, 1500, "Ibahun Lyngdoh", "homestay", "hills", "non-veg", ["Khasi", "English", "Hindi"], "green", ("Lady Hydari Park (landmark)", 1.5), ("Guwahati Station", 100)),
+    ("Gangtok Mountain Stay", "Gangtok", "Sikkim", "737101", 27.3314, 88.6138, 1700, "Pema Bhutia", "homestay", "snow", "both", ["Nepali", "Hindi", "English"], "snow", ("Thakurbari Temple", 0.5), ("New Jalpaiguri Station", 120)),
+    ("Kutch Rann Stay", "Dhordo", "Gujarat", "370510", 23.8260, 69.5200, 2200, "Hiralben Ahir", "cottage", "desert", "jain", ["Gujarati", "Hindi", "Kutchi"], "desert", ("Kalo Dungar Dattatreya Temple", 45), ("Bhuj Station", 80)),
+]
+
+EXPERIENCES = [
+    ("Rajasthani Cooking Class", "Jaipur", "Rajasthan", 1200, 0, "3 hours", "food", "1596797038530-2c107229654b", "Cook dal baati churma and gatte ki sabzi in a family kitchen."),
+    ("Assam Tea Tasting", "Jorhat", "Assam", 900, 5, "2 hours", "food", "1597318181409-cf64d0b5d8a2", "Walk the garden, then taste orthodox and CTC teas side by side."),
+    ("Houseboat Day Cruise", "Alappuzha", "Kerala", 2500, 4, "6 hours", "culture", "1602216056096-3b40cc0c9944", "Drift through the backwaters with a Kerala lunch on board."),
+    ("Himalayan Day Trek", "Manali", "Himachal Pradesh", 1500, 8, "7 hours", "trek", "1551632811-561732d1e306", "Guided forest and meadow trail with a packed pahadi lunch."),
+    ("Yakshagana Evening", "Udupi", "Karnataka", 800, 19, "3 hours", "culture", "1583089892943-e02e5b017b6a", "Watch the green room make-up, then the night performance."),
+    ("Pottery in Kutch", "Bhuj", "Gujarat", 700, 29, "2.5 hours", "culture", "1565193566173-7a0ee3dbe261", "Shape and paint clay with a village potter family."),
+]
+
+AMENITIES = ["WiFi", "Hot Water", "Parking", "Home Food", "Kitchen", "Power Backup", "AC", "Bonfire", "Garden", "TV"]
+GUESTS = ["Demo Guest Asha", "Demo Guest Ravi", "Demo Guest Meera"]
+COMMENTS = ["Sample review: warm hosts and lovely home food.", "Sample review: clean rooms and a great view.",
+            "Sample review: easy to find and very peaceful."]
+
+
+def seed(db: Session) -> bool:
+    if db.scalar(select(func.count()).select_from(User)):
+        return False
+    demo_pw = hash_secret("password123")
+    admin = User(name="GharStay Admin", phone="9000000000", email="admin@gharstay.in", password_hash=demo_pw,
+                 role="admin", is_verified=True, email_verified=True, phone_verified=True, verification_method="email")
+    guest = User(name="Demo Guest Asha", phone="9000000001", email="asha@gharstay.in", password_hash=demo_pw,
+                 role="guest", is_verified=True, email_verified=True, phone_verified=True, verification_method="email")
+    others = [
+        User(name=n, phone=f"900000000{i + 2}", email=f"guest{i + 2}@gharstay.in", password_hash=demo_pw,
+             is_verified=True, email_verified=True, phone_verified=True, verification_method="email")
+        for i, n in enumerate(GUESTS[1:])
+    ]
+    hosts = [
+        User(name=s[7], phone=f"98000000{i:02d}", email=f"host{i}@gharstay.in", password_hash=demo_pw,
+             role="host", state=s[2], is_verified=True, email_verified=True, phone_verified=True,
+             verification_method="email", aadhaar_verified=True, bank_account="XXXXXX0000")
+        for i, s in enumerate(STAYS)
+    ]
+    pending = User(name="Demo New Host", phone="9000000009", email="newhost@gharstay.in", password_hash=demo_pw,
+                   role="host", state="Odisha", is_verified=True, email_verified=True, phone_verified=True,
+                   kyc_requested=True)
+    manager = User(name="Jaipur Stays Manager", phone="9700000000", email="manager@gharstay.in", password_hash=demo_pw,
+                   role="property_manager", state="Rajasthan", is_verified=True, email_verified=True,
+                   phone_verified=True, verification_method="email")
+    db.add_all([admin, guest, *others, pending, manager, *hosts])
+    db.flush()
+
+    listings = []
+    for i, (title, city, state, pin, lat, lng, price, _, ptype, cat, food, langs, theme, temple, station) in enumerate(STAYS):
+        pool = PHOTOS[theme]
+        photos = [pool[i % 3], ROOMS[i % 5], pool[(i + 1) % 3], ROOMS[(i + 2) % 5], ROOMS[(i + 4) % 5]]
+        extra = ["AC"] if cat in ("beach", "desert", "temple") else ["Bonfire"]
+        amenities = sorted({"Hot Water", "Home Food", AMENITIES[i % 3], "Parking" if i % 2 else "WiFi",
+                            "Garden" if ptype != "houseboat" else "Power Backup", *extra})
+        listing = Listing(
+            host_id=hosts[i].id, manager_id=(manager.id if i < 6 else None), title=title, city=city, state=state, pincode=pin,
+            address=f"Demo address {i + 1}, {city}", latitude=lat, longitude=lng, price_per_night=price,
+            description=(f"{title} is a family-run {ptype} in {city}, {state}. Wake up to local views, "
+                         "eat home-cooked food and let your hosts show you around like a neighbour would."),
+            max_guests=2 + i % 5, bedrooms=1 + i % 3, beds=1 + i % 4, bathrooms=1 + i % 2,
+            property_type=ptype, category=cat, food_type=food, amenities=amenities,
+            rules={"bachelors_allowed": i % 4 != 1, "smoking_allowed": i % 7 == 2, "pets_allowed": i % 3 == 0},
+            images=[unsplash(p) for p in photos], languages=langs,
+            nearby=[{"type": "Temple", "name": temple[0], "km": temple[1]},
+                    {"type": "Railway Station", "name": station[0], "km": station[1]}],
+            is_approved=True,
+        )
+        listings.append(listing)
+        db.add(listing)
+    db.flush()
+
+    # Past stays give the reviews, host earnings and admin charts something real to compute from.
+    people = [guest, *others]
+    today = today_ist()
+    for i, listing in enumerate(listings):
+        person = people[i % 3]
+        start = today - timedelta(days=10 + i * 5)
+        price = price_breakdown(listing.price_per_night, 2)
+        db.add(Booking(
+            listing_id=listing.id, guest_id=person.id, check_in=start, check_out=start + timedelta(2), guests=2,
+            status="completed", payment_method="upi", payment_id=f"pay_seed_{i}",
+            total_price=price["total_price"], platform_fee=price["platform_fee"], host_payout=price["host_payout"],
+            created_at=start - timedelta(days=7),
+        ))
+        if i != 0:  # listing 1 is left unreviewed so the demo guest can try writing a review
+            rating = 4 if i % 3 == 0 else 5
+            db.add(Review(listing_id=listing.id, guest_id=person.id, rating=rating, comment=COMMENTS[i % 3]))
+            listing.rating, listing.total_reviews = rating, 1
+
+    for title, city, state, price, host_idx, duration, cat, photo, desc in EXPERIENCES:
+        db.add(Experience(title=title, city=city, state=state, price=price, host_id=hosts[host_idx].id,
+                          duration=duration, category=cat, image=unsplash(photo), description=desc))
+
+    # Manager demo data: subscription, direct website, upcoming bookings, multi-channel inbox & cleaning tasks
+    db.add(ManagerSubscription(manager_id=manager.id, plan="pro", price=999, listings_limit=50))
+    db.add(ManagerSettings(
+        manager_id=manager.id,
+        slug="jaipur-stays",
+        brand_name="Jaipur Stays & Heritage Villas",
+        rules={
+            "rule_booking_checkin_msg": True,
+            "rule_checkout_cleaning_task": True,
+            "rule_pre_checkin_otp": True,
+            "rule_checkout_review_request": True,
+        },
+        auto_reply_after_10pm=True,
+    ))
+    channels = ["gharstay", "airbnb", "booking"]
+    sample_msgs = [
+        "Hi! What time is check-in and is parking available?",
+        "Hello, can we get early check-in around 10 AM?",
+        "Namaste! Please share the WiFi password and Google Map pin.",
+    ]
+    for idx in range(3):
+        l = listings[idx]
+        p = price_breakdown(l.price_per_night, 2)
+        b_in = today + timedelta(days=2 + idx * 3)
+        b = Booking(
+            listing_id=l.id, guest_id=people[idx % 3].id, check_in=b_in, check_out=b_in + timedelta(2),
+            guests=2, status="confirmed" if idx < 2 else "pending", payment_method="upi",
+            payment_id=f"pay_mgr_{idx}", total_price=p["total_price"],
+            platform_fee=p["platform_fee"], host_payout=p["host_payout"],
+        )
+        db.add(b)
+        db.flush()
+        db.add(Message(booking_id=b.id, sender_id=people[idx % 3].id, channel=channels[idx],
+                       is_read=False, message=sample_msgs[idx]))
+        db.add(CleaningTask(
+            listing_id=l.id, booking_id=b.id,
+            cleaner_name=["Ramesh Kumar", "Sita Devi", "Mohan Lal"][idx],
+            cleaner_phone=["9811111111", "9822222222", "9833333333"][idx],
+            status=["todo", "in_progress", "done"][idx],
+        ))
+    db.commit()
+    return True
