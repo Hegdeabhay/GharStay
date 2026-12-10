@@ -18,15 +18,18 @@ Path(UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
 
 
 def init_db():
-    for attempt in range(30):
+    print("[Startup] Connecting to database...", flush=True)
+    for attempt in range(5):
         try:
             with engine.begin() as conn:
                 conn.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
             break
-        except OperationalError:
-            if attempt == 29:
+        except OperationalError as exc:
+            print(f"[Startup] DB connection failed (attempt {attempt + 1}/5): {exc}", flush=True)
+            if attempt == 4:
                 raise
             time.sleep(2)
+    print("[Startup] Creating tables and running migrations...", flush=True)
     Base.metadata.create_all(engine)
     # Safe additive migrations for existing databases
     with engine.begin() as conn:
