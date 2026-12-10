@@ -11,6 +11,7 @@ from ..models import now_utc
 from ..schemas import NORTHEAST, ListingIn
 from ..security import current_user, host_user, optional_user
 from ..services import iso_dt, listing_out, refresh_statuses, unavailable_days
+from .places import haversine_km, place_out
 
 router = APIRouter(prefix="/api", tags=["listings"])
 
@@ -19,12 +20,31 @@ def _regex(text: str):
     return {"$regex": re.escape(text.strip()), "$options": "i"}
 
 
+@router.get("/listings/autocomplete")
+def autocomplete(q: str = Query(..., min_length=1, max_length=60), db: Database = Depends(get_db)):
+    rx = _regex(q)
+    suggestions: list[dict] = []
+    seen = set()
+    for l in db.listings.find({"is_active": True, "is_approved": True, "$or": [{"city": rx}, {"district": rx}, {"state": rx}, {"title": rx}, {"pincode": rx}]}).limit(8):
+        for label, kind in ((l["city"], "city"), (l["state"], "state"), (l["title"], "property")):
+            if q.strip().lower() in label.lower() and (kind, label) not in seen:
+                seen.add((kind, label))
+                suggestions.append({"label": label, "type": kind})
+    for p in db.places.find({"approval_status": "approved", "name": rx}).limit(5):
+        if ("place", p["name"]) not in seen:
+            seen.add(("place", p["name"]))
+            suggestions.append({"label": f"{p['name']} ({p['city']})", "type": "place", "city": p["city"]})
+    return suggestions[:10]
+
+
 @router.get("/listings")
 def search(
-    state: str = "", city: str = "", q: str = "", region: str = "", category: str = "",
-    property_type: str = "", food: str = "", amenities: str = "",
+    state: str = "", city: str = "", district: str = "", pincode: str = "", q: str = "", region: str = "", category: str = "",
+    property_type: str = "", food: str = "", amenities: str = "", place_category: str = "",
     min_price: int | None = Query(None, ge=0), max_price: int | None = Query(None, ge=0),
-    guests: int | None = Query(None, ge=1), check_in: date | None = None, check_out: date | None = None,
+    min_rating: float | None = Query(None, ge=0, le=5),
+    guests: int | None = Query(None, ge=1), rooms: int | None = Query(None, ge=1),
+    check_in: date | None = None, check_out: date | None = None,
     lat: float | None = None, lng: float | None = None, radius_km: float = Query(100, gt=0, le=1000),
     db: Database = Depends(get_db),
 ):
@@ -36,13 +56,29 @@ def search(
     match: dict = {"is_active": True, "is_approved": True}
     if state:
         match["state"] = state
+    if district:
+        match["district"] = _regex(district)
+    if pincode:
+        match["pincode"] = pincode.strip()
     if region == "northeast":
         match["state"] = {"$in": NORTHEAST}
     if city:
         match["city"] = _regex(city)
     if q:
         rx = _regex(q)
-        match["$or"] = [{"city": rx}, {"state": rx}, {"title": rx}]
+        match["$or"] = [{"city": rx}, {"district": rx}, {"state": rx}, {"title": rx}, {"pincode": rx}]
+    if min_rating is not None:
+        match["rating"] = {"$gte": min_rating}
+    if place_category:
+        pid_list = [p["id"] for p in db.places.find({"approval_status": "approved", "category": place_category})]
+        linked_props = list(db.property_places.distinct("property_id", {"place_id": {"$in": pid_list}})) if pid_list else []
+        match["id"] = {"$in": linked_props}
+    if rooms:
+        eligible_props = list(db.room_types.distinct("property_id", {"total_inventory": {"$gte": rooms}}))
+        if "id" in match and "$in" in match["id"]:
+            match["id"]["$in"] = [x for x in match["id"]["$in"] if x in eligible_props]
+        else:
+            match["id"] = {"$in": eligible_props}
     if category:
         match["category"] = category
     if property_type:
@@ -125,6 +161,17 @@ def detail(listing_id: int, user: dict | None = Depends(optional_user), db: Data
     ]
     data["unavailable"] = sorted(d.isoformat() for d in unavailable_days(db, listing_id))
     data["host"]["languages"] = listing.get("languages", [])
+    place_links = list(db.property_places.find({"property_id": listing_id}))
+    pids = [pl["place_id"] for pl in place_links]
+    linked_places = list(db.places.find({"id": {"$in": pids}, "approval_status": "approved"})) if pids else []
+    data["places"] = [
+        place_out(p, dist_km=haversine_km(listing["latitude"], listing["longitude"], p["latitude"], p["longitude"]))
+        for p in linked_places
+    ]
+    data["room_types"] = [
+        {**{k: v for k, v in r.items() if k != "_id"}, "created_at": iso_dt(r.get("created_at"))}
+        for r in db.room_types.find({"property_id": listing_id}).sort("id", 1)
+    ]
     return data
 
 

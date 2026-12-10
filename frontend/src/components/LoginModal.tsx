@@ -1,10 +1,10 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, store, TOKEN_KEY } from "../lib/api";
+import { api, REFRESH_KEY, store, TOKEN_KEY } from "../lib/api";
 import { useApp } from "../lib/app";
 import type { User } from "../lib/types";
 
-type Auth = { access_token: string; user: User };
+type Auth = { access_token: string; refresh_token?: string; user: User };
 type LoginRes = Auth | { requires_verification: true; email: string; message: string };
 
 export function AuthTabs({ onSuccess, onNavigate }: { onSuccess: (user: User) => void; onNavigate?: () => void }) {
@@ -12,6 +12,7 @@ export function AuthTabs({ onSuccess, onNavigate }: { onSuccess: (user: User) =>
   const [tab, setTab] = useState<"email" | "google">("email");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
   const [needEmailOtp, setNeedEmailOtp] = useState(false);
   const [emailOtp, setEmailOtp] = useState("");
   const [cooldown, setCooldown] = useState(0);
@@ -29,6 +30,7 @@ export function AuthTabs({ onSuccess, onNavigate }: { onSuccess: (user: User) =>
 
   const finish = (auth: Auth) => {
     store(TOKEN_KEY, auth.access_token);
+    if (auth.refresh_token) store(REFRESH_KEY, auth.refresh_token);
     onSuccess(auth.user);
   };
 
@@ -48,7 +50,9 @@ export function AuthTabs({ onSuccess, onNavigate }: { onSuccess: (user: User) =>
     e.preventDefault();
     run(async () => {
       if (!needEmailOtp) {
-        const res = await api<LoginRes>("/auth/login-email", { body: { email, password } });
+        const res = await api<LoginRes>("/auth/login", {
+          body: { email, password, remember_me: rememberMe },
+        });
         if ("requires_verification" in res) {
           setNeedEmailOtp(true);
           setCooldown(60);
@@ -118,15 +122,26 @@ export function AuthTabs({ onSuccess, onNavigate }: { onSuccess: (user: User) =>
             required
           />
           {!needEmailOtp ? (
-            <input
-              className="input"
-              type="password"
-              placeholder="Password"
-              aria-label="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
+            <>
+              <input
+                className="input"
+                type="password"
+                placeholder="Password"
+                aria-label="Password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+              <label className="flex items-center gap-2 text-xs text-ink/75">
+                <input
+                  type="checkbox"
+                  className="accent-forest"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                />
+                Remember me
+              </label>
+            </>
           ) : (
             <div className="space-y-2">
               <input
@@ -153,7 +168,7 @@ export function AuthTabs({ onSuccess, onNavigate }: { onSuccess: (user: User) =>
           {info && <p className="text-xs text-forest">{info}</p>}
           {error && <p role="alert" className="text-sm text-coral-dark">{error}</p>}
           <button className="btn w-full" disabled={busy}>
-            {needEmailOtp ? "Verify Email & Log in" : "Log in with Email"}
+            {needEmailOtp ? "Verify Email & Log in" : "Log in"}
           </button>
           <div className="flex items-center justify-between pt-1 text-xs">
             <Link to="/forgot-password" onClick={onNavigate} className="text-forest underline">Forgot Password?</Link>

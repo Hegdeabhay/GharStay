@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import BookingTicketModal from "../components/BookingTicketModal";
 import Img from "../components/Img";
 import MapView from "../components/MapView";
 import { api, ApiError, inr } from "../lib/api";
@@ -37,6 +38,8 @@ export default function Checkout() {
   const pending = useRef<{ booking: Booking; payment: Payment } | null>(null);
 
   const id = params.get("listing");
+  const roomTypeId = params.get("room_type") ? Number(params.get("room_type")) : undefined;
+  const rooms = Number(params.get("rooms") ?? 1);
   const checkIn = params.get("check_in") ?? "";
   const checkOut = params.get("check_out") ?? "";
   const guests = Number(params.get("guests") ?? 1);
@@ -58,7 +61,9 @@ export default function Checkout() {
   }
   if (!listing || !(nights > 0)) return <p className="p-16 text-center">{error || (listing ? "Pick your dates on the listing page first." : "Loading…")}</p>;
 
-  const subtotal = nights * listing.price_per_night;
+  const activeRoom = listing.room_types?.find((r) => r.id === roomTypeId) || listing.room_types?.[0];
+  const unitPrice = activeRoom ? activeRoom.price_per_night : listing.price_per_night;
+  const subtotal = nights * unitPrice * rooms;
   const total = subtotal + guestFee(subtotal);
 
   const finish = async (bookingId: number, body: object) => {
@@ -74,7 +79,7 @@ export default function Checkout() {
       }
       if (!pending.current) {
         const res = await api<{ booking: Booking; payment: Payment | null }>("/bookings", {
-          body: { listing_id: listing.id, check_in: checkIn, check_out: checkOut, guests, payment_method: method },
+          body: { listing_id: listing.id, room_type_id: activeRoom?.id, rooms, check_in: checkIn, check_out: checkOut, guests, payment_method: method },
         });
         if (!res.payment) return setDone(res.booking);
         pending.current = { booking: res.booking, payment: res.payment };
@@ -147,6 +152,7 @@ export default function Checkout() {
 
 function Confirmation({ booking }: { booking: Booking }) {
   const l = booking.listing;
+  const [showTicket, setShowTicket] = useState(false);
   return (
     <div className="mx-auto max-w-2xl px-4 py-8">
       <div className="card space-y-3 text-center">
@@ -160,8 +166,12 @@ function Confirmation({ booking }: { booking: Booking }) {
           <p><b>Host:</b> {l.host.name} · <a className="underline" href={`tel:+91${booking.host_phone}`}>+91 {booking.host_phone}</a></p>
         </div>
         <MapView listings={[l]} className="h-64" />
-        <Link to="/my-trips" className="btn">Go to My Trips</Link>
+        <div className="flex flex-wrap justify-center gap-3">
+          <button className="btn-ghost" onClick={() => setShowTicket(true)}>🎫 View QR Ticket</button>
+          <Link to="/my-trips" className="btn">Go to My Trips</Link>
+        </div>
       </div>
+      {showTicket && <BookingTicketModal bookingId={booking.id} onClose={() => setShowTicket(false)} />}
     </div>
   );
 }

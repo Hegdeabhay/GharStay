@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useApp } from "../lib/app";
 import { Lang, LANGUAGES, useI18n } from "../lib/i18n";
+import NotificationsBell from "./NotificationsBell";
 import SearchBar from "./SearchBar";
 
 type RoleReq = "admin" | "property_manager" | ("admin" | "property_manager")[];
@@ -17,7 +18,7 @@ export function RequireLogin({ children, role }: { children: ReactNode; role?: R
 }
 
 export default function Layout({ children }: { children: ReactNode }) {
-  const { user, openLogin, logout, config } = useApp();
+  const { user, openLogin, logout, config, theme, toggleTheme } = useApp();
   const { t, lang, setLang } = useI18n();
   const { pathname } = useLocation();
   const [menu, setMenu] = useState(false);
@@ -26,12 +27,14 @@ export default function Layout({ children }: { children: ReactNode }) {
   const links = (
     <>
       <Link to="/experiences" className="py-2 font-semibold hover:text-coral-dark">{t("experiences")}</Link>
+      {user && <Link to="/guest/dashboard" className="py-2 font-semibold hover:text-coral-dark">Dashboard</Link>}
       {user && <Link to="/my-trips" className="py-2 font-semibold hover:text-coral-dark">{t("myTrips")}</Link>}
       <Link to="/host" className="py-2 font-semibold hover:text-coral-dark">{user && user.role !== "guest" ? t("hostDashboard") : t("becomeHost")}</Link>
       {(user?.role === "property_manager" || user?.role === "admin") && (
         <Link to="/manager/dashboard" className="py-2 font-semibold text-forest hover:text-coral-dark">Manager PRO</Link>
       )}
       {user?.role === "admin" && <Link to="/admin" className="py-2 font-semibold hover:text-coral-dark">{t("admin")}</Link>}
+      {user && <Link to="/support" className="py-2 font-semibold hover:text-coral-dark">Support</Link>}
       {user && <Link to="/profile" className="py-2 font-semibold hover:text-coral-dark">Profile</Link>}
       {!user && <Link to="/signup" className="py-2 font-semibold hover:text-coral-dark">Sign up</Link>}
     </>
@@ -46,6 +49,10 @@ export default function Layout({ children }: { children: ReactNode }) {
             <span className="font-display text-xl font-bold text-forest">GharStay</span>
           </Link>
           <nav className="hidden items-center gap-5 text-sm lg:flex">{links}</nav>
+          <button type="button" onClick={toggleTheme} className="rounded-full border border-forest/30 bg-white px-2.5 py-1.5 text-sm" aria-label="Toggle theme">
+            {theme === "dark" ? "☀️" : "🌙"}
+          </button>
+          {user && <NotificationsBell />}
           <select aria-label="Language" value={lang} onChange={(e) => setLang(e.target.value as Lang)}
             className="rounded-full border border-forest/30 bg-white px-2 py-1.5 text-sm">
             {Object.entries(LANGUAGES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}

@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import BookingTicketModal from "../components/BookingTicketModal";
 import Chat from "../components/Chat";
 import Img from "../components/Img";
 import ListingCard from "../components/ListingCard";
@@ -17,6 +18,8 @@ export default function MyTrips() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [wishlist, setWishlist] = useState<Listing[]>([]);
   const [chat, setChat] = useState<Booking | null>(null);
+  const [ticketId, setTicketId] = useState<number | null>(null);
+  const [compare, setCompare] = useState(false);
   const [reviewing, setReviewing] = useState<number | null>(null);
   const [message, setMessage] = useState("");
 
@@ -51,8 +54,43 @@ export default function MyTrips() {
       </div>
       {message && <p role="status" className="mb-3 text-sm text-forest">{message}</p>}
       {tab === "wishlist" ? (
-        wishlist.length ? <div className="grid gap-5 sm:grid-cols-2 md:grid-cols-3">{wishlist.map((l) => <ListingCard key={l.id} listing={l} />)}</div>
-          : <p className="card">Tap ♡ on a stay to save it here.</p>
+        wishlist.length ? (
+          <div className="space-y-4">
+            {wishlist.length >= 2 && (
+              <div className="flex justify-end">
+                <button className="btn-ghost text-xs" onClick={() => setCompare(!compare)}>
+                  {compare ? "Grid View" : "Compare Saved Stays"}
+                </button>
+              </div>
+            )}
+            {compare ? (
+              <div className="card overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-sand text-xs text-ink/60">
+                      <th className="p-2">Property</th><th className="p-2">City</th><th className="p-2">Price / Night</th>
+                      <th className="p-2">Rating</th><th className="p-2">Type</th><th className="p-2">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {wishlist.map((l) => (
+                      <tr key={l.id} className="border-b border-sand/60">
+                        <td className="p-2 font-bold">{l.title}</td>
+                        <td className="p-2">{l.city}, {l.state}</td>
+                        <td className="p-2 font-semibold">{inr(l.price_per_night)}</td>
+                        <td className="p-2">★ {l.total_reviews ? l.rating.toFixed(1) : "New"}</td>
+                        <td className="p-2">{label(l.property_type)}</td>
+                        <td className="p-2"><Link to={`/listing/${l.id}`} className="btn !px-3 !py-1 text-xs">Book</Link></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="grid gap-5 sm:grid-cols-2 md:grid-cols-3">{wishlist.map((l) => <ListingCard key={l.id} listing={l} />)}</div>
+            )}
+          </div>
+        ) : <p className="card">Tap ♡ on a stay to save it here.</p>
       ) : (
         <div className="space-y-4">
           {!shown.length && <p className="card">Nothing here yet. <Link to="/search" className="text-coral-dark underline">Find a stay</Link></p>}
@@ -67,6 +105,9 @@ export default function MyTrips() {
                 {b.host_phone && <p>📍 {b.listing.address} · 📞 +91 {b.host_phone}</p>}
                 <div className="flex flex-wrap gap-2 pt-2">
                   <button className="btn-ghost" onClick={() => setChat(b)}>💬 Chat with host</button>
+                  {["confirmed", "completed"].includes(b.status) && (
+                    <button className="btn-ghost" onClick={() => setTicketId(b.id)}>🎫 QR Ticket</button>
+                  )}
                   {b.status === "pending" && !config?.razorpay && <button className="btn" onClick={() => payNow(b)}>Pay now</button>}
                   {["pending", "confirmed"].includes(b.status) && <button className="btn-ghost" onClick={() => cancel(b)}>Cancel</button>}
                   {b.status === "completed" && <button className="btn-ghost" onClick={() => setReviewing(reviewing === b.id ? null : b.id)}>★ Write review</button>}
@@ -78,27 +119,46 @@ export default function MyTrips() {
         </div>
       )}
       {chat && <Chat bookingId={chat.id} title={chat.listing.host.name} onClose={() => setChat(null)} />}
+      {ticketId && <BookingTicketModal bookingId={ticketId} onClose={() => setTicketId(null)} />}
     </div>
   );
 }
 
 function ReviewForm({ listingId, onDone }: { listingId: number; onDone: (m: string) => void }) {
   const [rating, setRating] = useState(5);
+  const [cleanliness, setCleanliness] = useState(5);
+  const [hostBehaviour, setHostBehaviour] = useState(5);
+  const [location, setLocation] = useState(5);
+  const [roomQuality, setRoomQuality] = useState(5);
   const [comment, setComment] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
   const [error, setError] = useState("");
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await api("/reviews", { body: { listing_id: listingId, rating, comment, photos } });
+      await api("/reviews", {
+        body: { listing_id: listingId, rating, cleanliness, host_behaviour: hostBehaviour, location, room_quality: roomQuality, comment, photos },
+      });
       onDone("Thank you! Your review is live.");
     } catch (err) { setError((err as Error).message); }
   };
   return (
     <form onSubmit={submit} className="space-y-2 pt-2">
-      <select className="input" aria-label="Rating" value={rating} onChange={(e) => setRating(Number(e.target.value))}>
-        {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{"★".repeat(n)}</option>)}
-      </select>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {([
+          ["Overall", rating, setRating],
+          ["Cleanliness", cleanliness, setCleanliness],
+          ["Host", hostBehaviour, setHostBehaviour],
+          ["Location", location, setLocation],
+          ["Room", roomQuality, setRoomQuality],
+        ] as const).map(([lbl, val, setter]) => (
+          <label key={lbl} className="text-xs font-bold">{lbl}
+            <select className="input mt-1 font-normal" value={val} onChange={(e) => setter(Number(e.target.value))}>
+              {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n}★</option>)}
+            </select>
+          </label>
+        ))}
+      </div>
       <textarea className="input" placeholder="How was your stay?" value={comment} onChange={(e) => setComment(e.target.value)} required minLength={3} />
       <input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Add photo" onChange={async (e) => {
         const file = e.target.files?.[0];

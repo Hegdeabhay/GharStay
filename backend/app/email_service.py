@@ -69,6 +69,30 @@ def send_password_reset_email(to_email: str, token: str):
     send_email(to_email, "Reset your GharStay password", text)
 
 
+def send_password_reset_otp(to_email: str, otp: str):
+    text = (
+        "Namaste,\n\n"
+        f"Your GharStay password reset OTP is: {otp}\n"
+        "This code expires in 5 minutes. Do not share it with anyone.\n\n"
+        "Team GharStay"
+    )
+    send_email(to_email, "Reset your GharStay password (OTP)", text)
+
+
+def send_email_changed_notice(old_email: str, new_email: str):
+    if old_email:
+        send_email(
+            old_email,
+            "Your GharStay email address was changed",
+            (
+                "Namaste,\n\n"
+                f"Your GharStay account email was changed from {old_email} to {new_email}.\n"
+                "If you did not make this change, please contact GharStay Support immediately.\n\n"
+                "Team GharStay"
+            ),
+        )
+
+
 def send_booking_confirmation_emails(booking: dict, guest: dict, host: dict, listing: dict):
     if guest.get("email"):
         send_email(

@@ -1,96 +1,35 @@
-# GharStay - Poora India, Apna Ghar
+# GharStay – Poora India, Apna Ghar
 
-Homestays, farm stays and village stays across India.
+An Indian homestay, farm-stay, and tourism accommodation booking platform built with **React + TypeScript + Vite + Tailwind CSS**, **Python FastAPI**, **MongoDB Atlas (`pymongo`)**, and **Redis**.
 
-**Stack:** React, Vite, TypeScript, Tailwind CSS, React Router, Leaflet + OpenStreetMap · FastAPI, SQLAlchemy, Pydantic, JWT · PostgreSQL + PostGIS, Redis · Razorpay test mode or mock UPI.
+## Core Modules
+- **Guest Module (`/guest/dashboard`, `/search`, `/listing/:id`, `/checkout`, `/my-trips`, `/support`)**:
+  - Search & autocomplete by state, district, city, pincode, property name, and cultural/tourist attractions.
+  - Interactive Leaflet + OpenStreetMap nearby destination map (Cultural & Tourist markers, Haversine distances, Google/OSM directions).
+  - Room-type & multi-room booking with atomic 15-minute inventory holds, Razorpay integration, scannable SVG QR booking tickets, wishlist comparison, and multi-category reviews.
+- **Host Module (`/host/dashboard`)**:
+  - Host onboarding (pending admin approval), property CRUD, room-type inventory management, image upload validation (`< 5 MB`, JPG/PNG/WEBP), centralized Nearby Places linking with duplicate prevention, availability calendar, and offline reservations.
+- **Property Manager PRO (`/manager/*`)**:
+  - Multi-calendar bulk date blocking, unified multi-channel inbox (GharStay, Airbnb, Booking.com) with night auto-reply, PriceOptimizer, automation rules & cleaning task board, owner reports, and one-click direct booking website (`/direct/:slug`).
+- **Admin Module (`/admin/dashboard`)**:
+  - Overview analytics, user & host suspension/approval, property & place verification/merging, booking refunds, review moderation, support ticket management, and audit logs.
+- **Security & Settings**:
+  - Strong password policy, bcrypt OTPs & passwords, JWT access tokens + rotated refresh tokens with session revocation (`sessions` collection), Light/Dark theme, English/Kannada/Hindi localization, and in-app notifications.
 
-## Run
+## Local Development (Docker Compose)
+1. Copy `.env.example` to `.env` and set `MONGODB_URI`, `MONGODB_DB`, and optional `BREVO_API_KEY` / `RAZORPAY_KEY_ID`.
+2. Start the stack:
+   ```bash
+   docker compose up --build -d
+   ```
+3. Frontend: `http://localhost:5173` · Backend API: `http://localhost:8000/docs`
 
-Needs Docker Desktop (or Docker Engine with Compose v2).
-
-```bash
-docker compose up --build
-```
-
-(`docker-compose up --build` on older installs.)
-
-| What | URL |
-|---|---|
-| Website | http://localhost:5173 |
-| API docs | http://localhost:8000/docs |
-
-The first start creates the tables and loads 30 listings and 6 experiences.
-Reset all data with `docker compose down -v`.
-
-## Demo logins (OTP is always 123456)
-
-| Role | Mobile |
-|---|---|
-| Admin | 9000000000 |
-| Guest with a past trip (can write a review) | 9000000001 |
-| Host of "Jaipur Haveli" | 9800000000 |
-| Any other 10-digit number starting 6-9 | new guest account |
-
-## Try this
-
-1. Home → tap a state, a category or a trending city. Switch List / Map. Change the language.
-2. Open a stay, pick dates, **Book Now**, pay. The exact address and host phone appear after confirmation.
-3. **Become a Host** → add a listing (click the map to set its location). It shows first on the home page.
-4. Log in as admin → `/admin` for revenue, state analytics, KYC and listing approvals.
-
-## Run without Docker
-
-Start PostgreSQL 16 with PostGIS, and Redis. Create database `gharstay` owned by user `gharstay` (password `gharstay`). The user needs permission to create the `postgis` extension.
-
+## Running Tests
 ```bash
 cd backend
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload
-
-cd frontend      # in a second terminal
-npm install
-npm run dev
+MONGODB_DB=gharstay_test pytest
 ```
 
-## Tests
-
-Use a separate database, because the tests drop all tables and flush the Redis database.
-
-```bash
-cd backend
-DATABASE_URL=postgresql+psycopg://gharstay:gharstay@localhost:5432/gharstay_test \
-REDIS_URL=redis://localhost:6379/1 pytest
-```
-
-## Layout
-
-```
-backend/app/   main.py, models.py, schemas.py, services.py, seed.py, routes/
-backend/tests/ API tests
-frontend/src/  pages/, components/, lib/
-docker-compose.yml
-```
-
-## Rules the code follows
-
-- Fees: guest pays price × nights + 5%. Host receives price × nights − 10%.
-- Public pages get a point near the property with a 500 m circle. Address and phone are sent only to a confirmed guest, the host and admins.
-- An unpaid booking holds its dates for 15 minutes. Overlapping bookings are refused.
-- Reviews are allowed only after a completed stay.
-- Spec additions: `tea_garden` category, `emi` payment method, `blocked_dates` table, and listing languages, nearby places and approval flag.
-
-## What is simulated, and limits
-
-- **Sample data:** hosts, addresses, ratings, reviews, verification badges, past bookings, nearby distances and coordinates are made up or approximate. Do not present them as real.
-- **Photos** are Unsplash links chosen by theme, not pictures of these places. Check each one and replace as needed; a drawing is shown if a link fails.
-- **OTP:** no SMS is sent. With `DEMO_MODE=false` a random OTP is printed to the server log; add an SMS provider in `backend/app/routes/auth.py`.
-- **Aadhaar:** only an admin-set flag. No Aadhaar numbers are collected and nothing is checked with UIDAI.
-- **Payments:** without Razorpay keys every online method is a mock. There are no webhooks and no automatic refunds. EMI amounts are illustrative.
-- **Languages:** main navigation, search, listing and trip labels are translated. Listing text, forms and dashboards stay in English. Have a native speaker review the translations.
-- **Experiences** are listed only; they cannot be booked.
-- **Map and geocoding** use the free OpenStreetMap services, which are not meant for heavy traffic.
-
-## Before real use
-
-This is a demo. Anyone can log in as admin while `DEMO_MODE=true`, so do not put it on the public internet in that mode (Docker binds it to localhost only). A real launch needs `DEMO_MODE=false`, a strong `SECRET_KEY`, an SMS provider, HTTPS, database migrations, rate limiting, object storage for photos, webhooks, refunds and legal review (KYC, privacy, payments).
+## Production Deployment
+- **Backend (Render)**: Root Directory `backend`, Build `pip install -r requirements.txt`, Start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Set `MONGODB_URI`, `MONGODB_DB`, `REDIS_URL`, `SECRET_KEY`, `DEMO_MODE=false`, `CORS_ORIGINS`, `FRONTEND_URL`, `BREVO_API_KEY`, `EMAIL_FROM`.
+- **Frontend (Vercel)**: Root Directory `frontend`, Build `npm run build`, Output `dist` (API requests proxy via `frontend/vercel.json`).

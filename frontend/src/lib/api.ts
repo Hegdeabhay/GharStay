@@ -1,4 +1,5 @@
 export const TOKEN_KEY = "gharstay_token";
+export const REFRESH_KEY = "gharstay_refresh";
 
 export function store(key: string, value?: string | null): string | null {
   try {
@@ -23,7 +24,27 @@ export async function api<T>(path: string, options: { method?: string; body?: un
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(options.body);
   }
-  const res = await fetch(`/api${path}`, { method: options.method ?? (body ? "POST" : "GET"), headers, body });
+  let res = await fetch(`/api${path}`, { method: options.method ?? (body ? "POST" : "GET"), headers, body });
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    const refresh = store(REFRESH_KEY);
+    if (refresh) {
+      const r = await fetch("/api/auth/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refresh }),
+      });
+      if (r.ok) {
+        const auth = await r.json();
+        store(TOKEN_KEY, auth.access_token);
+        store(REFRESH_KEY, auth.refresh_token);
+        headers.Authorization = `Bearer ${auth.access_token}`;
+        res = await fetch(`/api${path}`, { method: options.method ?? (body ? "POST" : "GET"), headers, body });
+      } else {
+        store(TOKEN_KEY, null);
+        store(REFRESH_KEY, null);
+      }
+    }
+  }
   if (!res.ok) {
     const data = await res.json().catch(() => null);
     const detail = data?.detail;
@@ -36,6 +57,12 @@ export async function api<T>(path: string, options: { method?: string; body?: un
 }
 
 export async function uploadPhoto(file: File): Promise<string> {
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error("Photo must be under 5 MB");
+  }
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    throw new Error("Only JPG, PNG, or WEBP photos are allowed");
+  }
   const form = new FormData();
   form.append("file", file);
   return (await api<{ url: string }>("/uploads", { body: form })).url;

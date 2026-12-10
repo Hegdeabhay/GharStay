@@ -100,6 +100,10 @@ def _user_doc(
         "bank_account": bank_account,
         "language": "en",
         "state": state,
+        "status": "active",
+        "theme": "light",
+        "mfa_enabled": False,
+        "notification_prefs": {"email": True, "in_app": True},
         "created_at": now_utc(),
     }
 
@@ -177,10 +181,74 @@ def seed(db: Database) -> bool:
             "is_approved": True,
             "rating": 0.0,
             "total_reviews": 0,
+            "district": city,
+            "check_in_time": "12:00",
+            "check_out_time": "11:00",
+            "cancellation_policy": "flexible",
+            "google_maps_link": f"https://maps.google.com/?q={lat},{lng}",
             "created_at": now_utc(),
         }
         listings.append(listing)
     db.listings.insert_many(listings)
+
+    # Seed default room_type and nearby place for each listing
+    room_types_to_insert = []
+    places_to_insert = []
+    prop_places_to_insert = []
+    for i, l in enumerate(listings):
+        room_types_to_insert.append({
+            "id": next_id("room_types"),
+            "property_id": l["id"],
+            "name": "Deluxe Room" if l["price_per_night"] >= 2500 else "Standard Room",
+            "description": f"Spacious {l['property_type']} accommodation in {l['city']}.",
+            "total_inventory": max(1, l["bedrooms"]),
+            "max_guests": l["max_guests"],
+            "adults": l["max_guests"],
+            "children": 1,
+            "price_per_night": l["price_per_night"],
+            "bed_type": "Queen" if l["price_per_night"] >= 2500 else "Double",
+            "room_size": "250 sq ft",
+            "bathroom_type": "Private",
+            "amenities": l["amenities"],
+            "images": l["images"][:3],
+            "created_at": now_utc(),
+        })
+        temple = STAYS[i][13]
+        place_id = next_id("places")
+        places_to_insert.append({
+            "id": place_id,
+            "name": temple[0],
+            "normalized_name": temple[0].strip().lower(),
+            "category": "Cultural",
+            "subcategory": "Temples",
+            "description": f"Popular landmark near {l['title']} in {l['city']}.",
+            "address": f"Near {l['city']}, {l['state']}",
+            "pincode": l["pincode"],
+            "city": l["city"],
+            "district": l["city"],
+            "state": l["state"],
+            "latitude": round(l["latitude"] + 0.01, 6),
+            "longitude": round(l["longitude"] + 0.01, 6),
+            "location": {"type": "Point", "coordinates": [round(l["longitude"] + 0.01, 6), round(l["latitude"] + 0.01, 6)]},
+            "google_maps_link": f"https://maps.google.com/?q={l['latitude'] + 0.01},{l['longitude'] + 0.01}",
+            "opening_time": "06:00",
+            "closing_time": "20:00",
+            "weekly_holidays": "None",
+            "entry_fee": "Free",
+            "images": [l["images"][0]],
+            "approval_status": "approved",
+            "created_by": admin["id"],
+            "created_at": now_utc(),
+        })
+        prop_places_to_insert.append({
+            "property_id": l["id"],
+            "place_id": place_id,
+            "added_by": l["host_id"],
+            "created_at": now_utc(),
+        })
+    db.room_types.insert_many(room_types_to_insert)
+    db.places.insert_many(places_to_insert)
+    db.property_places.insert_many(prop_places_to_insert)
 
     people = [guest, *others]
     today = today_ist()

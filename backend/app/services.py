@@ -42,13 +42,16 @@ def iso_dt(val) -> str:
     return str(val or "")
 
 
-def user_out(u: dict) -> dict:
+def user_out(u: dict, db: Database | None = None) -> dict:
+    host_profile = db.host_profiles.find_one({"user_id": u["id"]}) if (db is not None and u.get("role") == "host") else None
     return {
         "id": u["id"],
         "name": u.get("name", ""),
         "phone": u.get("phone"),
         "email": u.get("email"),
         "role": u.get("role", "guest"),
+        "status": u.get("status", "active"),
+        "theme": u.get("theme", "light"),
         "avatar_url": u.get("avatar_url", ""),
         "is_verified": bool(u.get("is_verified", False)),
         "email_verified": bool(u.get("email_verified", False)),
@@ -59,6 +62,7 @@ def user_out(u: dict) -> dict:
         "bank_account": u.get("bank_account", ""),
         "language": u.get("language", "en"),
         "state": u.get("state", ""),
+        "host_approval_status": host_profile.get("approval_status") if host_profile else None,
     }
 
 
@@ -69,9 +73,10 @@ def listing_out(db: Database, l: dict, exact: bool = False, host_doc: dict | Non
     data = {
         k: l.get(k)
         for k in (
-            "id", "host_id", "title", "description", "city", "state", "price_per_night", "max_guests",
+            "id", "host_id", "title", "description", "city", "district", "state", "price_per_night", "max_guests",
             "bedrooms", "beds", "bathrooms", "property_type", "category", "amenities", "food_type", "rules",
             "images", "languages", "nearby", "is_active", "is_approved", "rating", "total_reviews",
+            "check_in_time", "check_out_time", "cancellation_policy", "google_maps_link",
         )
     }
     data.update(
@@ -103,6 +108,60 @@ def refresh_statuses(db: Database):
         {"status": "pending", "created_at": {"$lt": cutoff}},
         {"$set": {"status": "cancelled"}},
     )
+
+
+def room_availability(db: Database, room: dict, check_in: date, check_out: date, ignore_booking: int | None = None) -> dict:
+    """Calculate per-room-type availability for [check_in, check_out).
+    Available = Total - Confirmed/Pending Bookings - Active Reservations - Blocked Rooms.
+    """
+    total = int(room.get("total_inventory", 1))
+    ci_s, co_s = check_in.isoformat(), check_out.isoformat()
+    now = datetime.now(timezone.utc)
+
+    b_query: dict = {
+        "room_type_id": room["id"],
+        "status": {"$in": ["confirmed", "pending"]},
+        "check_in": {"$lt": co_s},
+        "check_out": {"$gt": ci_s},
+    }
+    if ignore_booking is not None:
+        b_query["id"] = {"$ne": ignore_booking}
+    booked_rooms = 0
+    # Compute max rooms occupied on any night in the range
+    nights = [ (check_in + timedelta(i)).isoformat() for i in range((check_out - check_in).days) ]
+    bookings = list(db.bookings.find(b_query))
+    reservations = list(db.inventory_reservations.find({
+        "room_type_id": room["id"],
+        "expires_at": {"$gt": now},
+        "check_in": {"$lt": co_s},
+        "check_out": {"$gt": ci_s},
+    }))
+    blocks = list(db.inventory_blocks.find({
+        "room_type_id": room["id"],
+        "day": {"$gte": ci_s, "$lt": co_s},
+    }))
+    prop_blocked = {
+        r["day"]
+        for r in db.blocked_dates.find({"listing_id": room["property_id"], "day": {"$gte": ci_s, "$lt": co_s}})
+    }
+
+    min_avail = total
+    for d in nights:
+        if d in prop_blocked:
+            min_avail = 0
+            break
+        b_cnt = sum(int(b.get("rooms", 1)) for b in bookings if b["check_in"] <= d < b["check_out"])
+        r_cnt = sum(int(r.get("rooms", 1)) for r in reservations if r["check_in"] <= d < r["check_out"])
+        blk_cnt = sum(int(blk.get("blocked_rooms", 1)) for blk in blocks if blk["day"] == d)
+        booked_rooms = max(booked_rooms, b_cnt)
+        avail = max(0, total - b_cnt - r_cnt - blk_cnt)
+        min_avail = min(min_avail, avail)
+
+    return {
+        "total_rooms": total,
+        "available_rooms": min_avail,
+        "booked_rooms": booked_rooms,
+    }
 
 
 def unavailable_days(db: Database, listing_id: int, ignore_booking: int | None = None) -> set[date]:
@@ -138,6 +197,10 @@ def booking_out(db: Database, b: dict, viewer: dict) -> dict:
     data = {
         "id": b["id"],
         "listing_id": b["listing_id"],
+        "room_type_id": b.get("room_type_id"),
+        "room_name": b.get("room_name", "Standard Room"),
+        "rooms": b.get("rooms", 1),
+        "ticket_code": b.get("ticket_code", f"GS-{b['id']:06d}"),
         "guest_id": b["guest_id"],
         "check_in": b["check_in"],
         "check_out": b["check_out"],

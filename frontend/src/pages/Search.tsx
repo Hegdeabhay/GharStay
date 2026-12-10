@@ -89,6 +89,25 @@ export default function Search() {
             <button className="text-xs text-coral-dark underline" onClick={() => setParams({})}>{t("clear")}</button>
           </div>
           {select("state", t("state"), config?.states ?? [], t("allStates"))}
+          <label className="block text-xs font-bold">District
+            <input className="input mt-1 font-normal" placeholder="Any district" value={params.get("district") ?? ""} onChange={(e) => set("district", e.target.value)} />
+          </label>
+          <label className="block text-xs font-bold">Pincode
+            <input className="input mt-1 font-normal" inputMode="numeric" maxLength={6} placeholder="6-digit pincode" value={params.get("pincode") ?? ""} onChange={(e) => set("pincode", e.target.value)} />
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block text-xs font-bold">Rooms
+              <input className="input mt-1 font-normal" type="number" min={1} max={20} value={params.get("rooms") ?? ""} onChange={(e) => set("rooms", e.target.value)} />
+            </label>
+            <label className="block text-xs font-bold">Min Rating
+              <select className="input mt-1 font-normal" value={params.get("min_rating") ?? ""} onChange={(e) => set("min_rating", e.target.value)}>
+                <option value="">Any</option>
+                <option value="4">4★ &amp; above</option>
+                <option value="4.5">4.5★ &amp; above</option>
+              </select>
+            </label>
+          </div>
+          {select("place_category", "Nearby Attractions", ["Cultural", "Tourist"], "All places")}
           <div>
             <p className="text-xs font-bold">{t("price")}</p>
             <p className="text-sm">{inr(min)} – {inr(max)}{max === 10000 ? "+" : ""}</p>

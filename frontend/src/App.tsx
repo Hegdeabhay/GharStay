@@ -5,6 +5,7 @@ import Checkout from "./pages/Checkout";
 import DirectWebsite from "./pages/DirectWebsite";
 import Experiences from "./pages/Experiences";
 import ForgotPassword from "./pages/ForgotPassword";
+import GuestDashboard from "./pages/GuestDashboard";
 import Home from "./pages/Home";
 import Host from "./pages/Host";
 import ListingDetail from "./pages/ListingDetail";
@@ -14,6 +15,7 @@ import Profile from "./pages/Profile";
 import ResetPassword from "./pages/ResetPassword";
 import Search from "./pages/Search";
 import Signup from "./pages/Signup";
+import Support from "./pages/Support";
 import VerifyEmail from "./pages/VerifyEmail";
 import ManagerAutomation from "./pages/manager/ManagerAutomation";
 import ManagerDashboard from "./pages/manager/ManagerDashboard";
@@ -31,9 +33,12 @@ export default function App() {
         <Route path="/listing/:id" element={<ListingDetail />} />
         <Route path="/checkout" element={<RequireLogin><Checkout /></RequireLogin>} />
         <Route path="/host" element={<RequireLogin><Host /></RequireLogin>} />
+        <Route path="/host/dashboard" element={<RequireLogin><Host /></RequireLogin>} />
         <Route path="/my-trips" element={<RequireLogin><MyTrips /></RequireLogin>} />
+        <Route path="/guest/dashboard" element={<RequireLogin><GuestDashboard /></RequireLogin>} />
         <Route path="/experiences" element={<Experiences />} />
         <Route path="/admin" element={<RequireLogin role="admin"><Admin /></RequireLogin>} />
+        <Route path="/admin/dashboard" element={<RequireLogin role="admin"><Admin /></RequireLogin>} />
 
         <Route path="/signup" element={<Signup />} />
         <Route path="/login" element={<LoginPage />} />
@@ -41,6 +46,7 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/profile" element={<RequireLogin><Profile /></RequireLogin>} />
+        <Route path="/support" element={<RequireLogin><Support /></RequireLogin>} />
 
         <Route path="/manager/dashboard" element={<RequireLogin role={["property_manager", "admin"]}><ManagerDashboard /></RequireLogin>} />
         <Route path="/manager/inbox" element={<RequireLogin role={["property_manager", "admin"]}><ManagerInbox /></RequireLogin>} />
