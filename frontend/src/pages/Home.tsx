@@ -31,11 +31,17 @@ export default function Home() {
 
   return (
     <>
-      <section className="bg-gradient-to-br from-forest via-forest to-[#1f6b52] px-4 py-12 text-center text-cream md:py-20">
-        <span className="badge bg-coral-dark text-white">🇮🇳 {t("madeFor")}</span>
-        <h1 className="mt-4 text-4xl font-bold md:text-6xl">{t("heroTitle")}</h1>
-        <p className="mt-3 mb-8 text-lg text-cream/80">{t("heroSub")}</p>
-        <div className="mx-auto max-w-5xl text-left"><SearchBar /></div>
+      <section
+        className="relative flex min-h-[440px] items-center justify-center overflow-hidden bg-cover bg-center px-4 py-14 text-center text-cream md:min-h-[520px] md:py-24"
+        style={{ backgroundImage: "url('/hero-bg.jpg')" }}
+      >
+        <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-black/35 to-black/65" aria-hidden="true" />
+        <div className="relative z-10 w-full max-w-5xl">
+          <span className="badge bg-coral-dark text-white shadow-md">🇮🇳 {t("madeFor")}</span>
+          <h1 className="mt-4 text-4xl font-bold drop-shadow-lg md:text-6xl">{t("heroTitle")}</h1>
+          <p className="mt-3 mb-8 text-lg text-white/90 drop-shadow md:text-xl">{t("heroSub")}</p>
+          <div className="mx-auto max-w-5xl text-left"><SearchBar /></div>
+        </div>
       </section>
 
       <div className="mx-auto max-w-7xl space-y-10 px-4 pt-8">
