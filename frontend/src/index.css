@@ -15,6 +15,8 @@ html.dark body { background: #141716; color: #f3ede2; }
 html.dark .card { background: #1e2321; border-color: #2f3834; color: #f3ede2; }
 html.dark .input { background: #141716; border-color: #3a4440; color: #f3ede2; }
 html.dark header { background: rgb(20 23 22 / .95); border-color: #2f3834; }
+html.dark footer { background: #191d1b; border-color: #2f3834; color: #f3ede2; }
+html.dark nav[aria-label="Mobile navigation"] { background: #191d1b; border-color: #2f3834; color: #f3ede2; }
 html.dark .btn-ghost { background: #1e2321; color: #b7e4c7; border-color: #3a4440; }
 h1, h2, h3 { font-family: var(--font-display); }
 .leaflet-container { z-index: 0; font-family: inherit; }

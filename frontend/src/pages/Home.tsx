@@ -45,6 +45,22 @@ export default function Home() {
           ))}
         </div>
 
+        {listings && listings.length > 0 && (
+          <section>
+            <div className="mb-4 flex items-center justify-between">
+              <Link to="/search" className="group flex items-center gap-2 text-2xl font-bold text-forest">
+                <span>Guest favourites across India</span>
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-sand text-sm transition group-hover:translate-x-0.5">→</span>
+              </Link>
+            </div>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+              {listings.slice(0, 5).map((l) => (
+                <ListingCard key={`fav-${l.id}`} listing={l} />
+              ))}
+            </div>
+          </section>
+        )}
+
         <section>
           <h2 className="mb-4 text-2xl font-bold text-forest">{t("byState")}</h2>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
